@@ -1,6 +1,6 @@
 # Handoff – current state of work
 
-**Updated:** 2026-10-14 · branch `feature/stacking-tab` at `e81ec19`, in sync with `backup` · base: upstream
+**Updated:** 2026-10-14 · branch `feature/stacking-tab` (code commit `e81ec19`), in sync with `origin` · base: upstream
 `develop` `d4da05e` (release 0.8.0), upstream hasn't moved since (checked 2026-10-14)
 
 Project-level state (steps, decisions): `../os3-focus-stacking/HANDOFF.md`.
@@ -17,12 +17,14 @@ Not started.
   `StackingResultCard.vue`, one route, one nav entry). Tested in the browser against the dev server: full run, progress,
   results with download, abort. ESLint clean, build OK (at the time of Step 3, on the laptop).
 - 2026-10-14: became its own repo next to `os3-focus-stacking` (before: `client/` inside it); `CLAUDE.md` and
-  `HANDOFF.md` added.
+  `HANDOFF.md` added. Remotes renamed to the usual convention: `origin` = private repo, `upstream` = OpenScan3-Client
+  (push disabled), so a plain clone on another PC matches.
 
 ## Open work (in order)
 
 1. On this PC: `cd app && npm install`, then `npm run build` to confirm the fresh clone builds (needs Node 22).
-2. On the laptop: move the old `os3-focus-stacking\client\` out to `Projects\os3-stacking-client` (or delete and clone).
+2. On the laptop: a session started in `Projects` clones this repo automatically; add the `upstream` remote (see
+   `CLAUDE.md`), then delete the old `os3-focus-stacking\client\` after checking it has nothing unpushed.
 3. Manual folder-dialog test in Chrome/Edge (left over from Step 3).
 4. Step 3a (see `../os3-focus-stacking/ROADMAP.md`).
 

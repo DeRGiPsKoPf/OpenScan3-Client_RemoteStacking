@@ -48,7 +48,7 @@ app/src/layouts/MainLayout.vue      + one nav entry
 - **Commits:** upstream's conventional style, `feat(stacking): …` / `fix(stacking): …` / `docs: …`, body explaining why.
   Author only `DeRGiPsKoPf <91803747+DeRGiPsKoPf@users.noreply.github.com>`. Commits made by Claude end with
   `Co-Authored-By`.
-- **Branch:** work only on `feature/stacking-tab`, rebased onto `origin/develop`; push to `backup`.
+- **Branch:** work only on `feature/stacking-tab`, rebased onto `upstream/develop`; push to `origin`.
 - At the end of every session update only `HANDOFF.md`; change this file only when architecture, conventions or stack change.
 
 ## Key commands
@@ -59,12 +59,17 @@ npm install
 npm run dev        # dev server on localhost (a secure context: folder dialog works)
 npm run build      # production build; runs ESLint as a gate
 npm run lint
-git fetch origin && git rebase origin/develop      # follow upstream
-git push backup feature/stacking-tab               # backup (after a rebase: --force-with-lease)
+git fetch upstream && git rebase upstream/develop  # follow upstream
+git push origin feature/stacking-tab               # private repo (after a rebase: --force-with-lease)
 ```
 
-Remotes: `origin` = `https://github.com/OpenScan-org/OpenScan3-Client.git` (upstream, never push),
-`backup` = `https://github.com/DeRGiPsKoPf/os3-stacking-client.git` (private).
+Remotes: `origin` = `https://github.com/DeRGiPsKoPf/os3-stacking-client.git` (private, what a plain clone gives),
+`upstream` = `https://github.com/OpenScan-org/OpenScan3-Client.git` (never push). On a fresh clone add it once:
+
+```bash
+git remote add upstream https://github.com/OpenScan-org/OpenScan3-Client.git
+git remote set-url --push upstream no-push-to-upstream
+```
 
 ## Known pitfalls and decisions
 
@@ -85,4 +90,4 @@ Remotes: `origin` = `https://github.com/OpenScan-org/OpenScan3-Client.git` (upst
 
 - **Upstream code** beyond the one route and one nav entry; `eslint.config.mjs`; the generated API clients.
 - **`app/src/stacking/compute/types.ts`** must stay in sync with `../os3-focus-stacking/docs/spec/compute-interface.md`.
-- **Never push to `origin`** (upstream). The repo stays private until the PR.
+- **Never push to `upstream`** (its push URL is disabled on purpose). The repo stays private until the PR.
