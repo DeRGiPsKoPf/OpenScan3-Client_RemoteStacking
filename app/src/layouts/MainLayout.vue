@@ -137,6 +137,11 @@ const navigationLinks: EssentialLinkProps[] = [
     link: '/scan/wizard'
   },
   {
+    title: 'Stacking',
+    icon: 'layers',
+    link: '/stacking'
+  },
+  {
     title: 'Settings',
     icon: 'settings',
     link: '/settings'

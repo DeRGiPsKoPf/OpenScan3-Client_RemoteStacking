@@ -10,6 +10,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'scan/wizard', component: () => import('pages/ScanWizardPage.vue') },
       { path: 'scan/wizard/debug/readiness', component: () => import('pages/ScanReadinessDebugPage.vue') },
       { path: 'scan/progress/:taskId?', component: () => import('pages/ScanProgressPage.vue') },
+      { path: 'stacking', component: () => import('pages/StackingPage.vue') },
       { path: 'setup', component: () => import('pages/SetupPage.vue') },
       { path: 'settings', component: () => import('pages/SettingsPage.vue') },
       { path: 'update', component: () => import('pages/UpdatePage.vue') },
