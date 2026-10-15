@@ -1,17 +1,59 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted } from 'vue'
 import BasePage from 'components/base/BasePage.vue'
 import BaseButtonPrimary from 'components/base/BaseButtonPrimary.vue'
 import StackingResultCard from 'components/stacking/StackingResultCard.vue'
-import { useStackingStore } from 'src/stacking/store'
+import { useProjectsStore } from 'src/stores/projects'
+import { DEMO_PROJECT, useStackingStore } from 'src/stacking/store'
 
-// Step 3: this tab runs entirely against the mock compute backend and a
-// fixed set of made-up batches (src/stacking/mockBatches.ts) — there is no
-// live scan hookup yet (that's Step 3a: OS3 WebSocket progress, two-stage
-// deletion, beforeunload). See compute-interface.md for the interface this
-// exercises and ROADMAP.md for the overall plan.
+// Step 3a: picks a real OS3 scan and stacks it, live while it is still
+// capturing. Computing is still the mock backend (placeholder images) until
+// Step 4. See compute-interface.md for the interface and ROADMAP.md for the plan.
 
 const store = useStackingStore()
+const projectsStore = useProjectsStore()
+
+const projectOptions = computed(() => {
+  const options = projectsStore.projects
+    .map((project) => ({ label: project.name, value: project.name }))
+    .sort((a, b) => a.label.localeCompare(b.label))
+  if (import.meta.env.DEV) {
+    options.unshift({ label: 'Demo data (no scanner needed)', value: DEMO_PROJECT })
+  }
+  return options
+})
+
+const scanOptions = computed(() => {
+  const project = store.selectedProject ? projectsStore.getProjectByName(store.selectedProject) : undefined
+  return Object.values(project?.scans ?? {})
+    .sort((a, b) => a.index - b.index)
+    .map((scan) => {
+      const stacks = scan.settings?.focus_stacks ?? 1
+      return {
+        label: `Scan ${scan.index} · ${scan.status ?? 'unknown'} · ` +
+          (stacks > 1 ? `${stacks} focus steps` : 'no focus stacking'),
+        value: scan.index,
+        disable: stacks < 2,
+      }
+    })
+})
+
+async function onProjectChange(projectName: string | null) {
+  await store.selectScan(projectName, null)
+  // Preselect the newest stackable scan — usually the one just started.
+  const newest = [...scanOptions.value].reverse().find((option) => !option.disable)
+  if (newest && projectName !== DEMO_PROJECT) {
+    await store.selectScan(projectName, newest.value)
+  }
+}
+
+function onScanChange(scanIndex: number | null) {
+  void store.selectScan(store.selectedProject, scanIndex)
+}
+
+onMounted(() => {
+  void projectsStore.fetchProjects()
+})
 
 const progressLabel = computed(() => {
   if (!store.progress) return ''
@@ -29,6 +71,9 @@ const statusText = computed(() => {
     case 'idle': return 'Not started'
     case 'calibrating': return 'Calibrating…'
     case 'stacking': return `Stacking position ${store.currentPosition ?? '?'}…`
+    case 'waiting': return store.calibration
+      ? 'Up to date — waiting for the scan to capture the next position…'
+      : 'Waiting for the first complete positions to calibrate from…'
     case 'done': return 'Done'
     case 'aborted': return 'Aborted'
     case 'error': return `Error: ${store.error ?? 'unknown'}`
@@ -52,9 +97,58 @@ function downloadResult(position: number) {
   <BasePage class="stacking-page" content-class="stacking-page__content">
     <div class="q-gutter-md">
       <q-banner class="bg-blue-1 text-blue-10" rounded>
-        Step 3 preview: this tab runs against mock data and a mock compute
-        path, not a real scan. Live hookup to OS3 comes in Step 3a.
+        Preview: scans are read from the scanner for real, but stacking is
+        still simulated — every result is a placeholder image.
       </q-banner>
+
+      <q-card flat bordered>
+        <q-card-section>
+          <div class="text-subtitle1 q-mb-sm">Scan</div>
+          <div class="row q-col-gutter-sm">
+            <q-select
+              class="col-12 col-sm-6"
+              outlined
+              dense
+              emit-value
+              map-options
+              label="Project"
+              :options="projectOptions"
+              :model-value="store.selectedProject"
+              :loading="projectsStore.loading"
+              :disable="store.isRunning"
+              @update:model-value="onProjectChange"
+            />
+            <q-select
+              v-if="!store.isDemo"
+              class="col-12 col-sm-6"
+              outlined
+              dense
+              emit-value
+              map-options
+              label="Scan"
+              :options="scanOptions"
+              :model-value="store.selectedScanIndex"
+              :disable="store.isRunning || !store.selectedProject"
+              @update:model-value="onScanChange"
+            />
+          </div>
+          <div v-if="projectsStore.error" class="text-body2 text-negative q-mt-sm">
+            {{ projectsStore.error }} — is the scanner reachable?
+          </div>
+          <div v-else-if="store.scan" class="text-body2 text-grey-8 q-mt-sm">
+            {{ store.batches.length }} complete positions
+            <span v-if="store.incompletePositions.length">
+              · {{ store.incompletePositions.length }} still capturing
+            </span>
+            <q-badge v-if="store.live" color="positive" class="q-ml-sm">live</q-badge>
+          </div>
+          <div v-if="store.os3StackingPending" class="text-body2 text-orange-9 q-mt-sm">
+            The scanner will also run its own focus stacking for this scan
+            afterwards. That is fine, but originals can't be deleted from here
+            until it has finished.
+          </div>
+        </q-card-section>
+      </q-card>
 
       <q-card flat bordered>
         <q-card-section>
@@ -88,7 +182,8 @@ function downloadResult(position: number) {
             label="Delete originals from the Pi once verified"
           />
           <div class="text-caption text-grey-7">
-            Needs a live scan to verify against — available from Step 3a on.
+            Stays off while results are simulated — originals are never
+            deleted for a placeholder.
           </div>
         </q-card-section>
       </q-card>
@@ -98,8 +193,8 @@ function downloadResult(position: number) {
           <BaseButtonPrimary
             label="Start"
             icon="play_arrow"
-            :disable="store.isRunning"
-            :loading="store.isRunning"
+            :disable="store.isRunning || !store.hasSelection"
+            :loading="store.isRunning && store.status !== 'waiting'"
             @click="store.startRun()"
           />
           <q-btn
@@ -113,12 +208,12 @@ function downloadResult(position: number) {
           <div class="col text-body2">{{ statusText }}</div>
         </q-card-section>
         <q-linear-progress
-          v-if="store.isRunning"
+          v-if="store.isRunning && store.status !== 'waiting'"
           :value="progressFraction"
           color="primary"
           size="8px"
         />
-        <q-card-section v-if="store.isRunning" class="q-pt-none">
+        <q-card-section v-if="store.isRunning && store.progress" class="q-pt-none">
           <div class="text-caption text-grey-7">{{ progressLabel }}</div>
         </q-card-section>
       </q-card>

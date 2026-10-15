@@ -1,8 +1,7 @@
 /**
- * Self-contained mock project data for Step 3: the Stacking tab's UI,
- * progress reporting and result handling are built and demonstrated against
- * this instead of a live OS3 scan. Real batch discovery (via OS3's REST API
- * and WebSocket progress) is Step 3a's job, not this one's.
+ * Self-contained demo data: lets the Stacking tab's UI, progress reporting
+ * and storage targets be exercised without a scanner. Offered as a "Demo
+ * data" project in dev builds only; real scans go through batchDiscovery.ts.
  */
 
 import type { Batch, StackImage } from './compute/types'
