@@ -11,23 +11,51 @@
  * complete. So when the scan ends, only its last position is left to stack.
  * A slow fallback poll covers a dropped WebSocket.
  *
- * Still to come in Step 3a: the run file for resuming (§5.4) and two-stage
- * deletion (§5.3). Deletion stays disabled while the mock backend is the
- * only one: its results are placeholders, and "verifying" originals against
- * a placeholder would delete real photos for nothing.
+ * Resume (§5.4): with a folder as storage target, the calibration record and
+ * a run file (runFile.ts) are kept next to the results, so Start picks up
+ * where an earlier run stopped, even after the tab was closed.
+ *
+ * Still to come in Step 3a: two-stage deletion (§5.3). Deletion stays
+ * disabled while the mock backend is the only one: its results are
+ * placeholders, and "verifying" originals against a placeholder would delete
+ * real photos for nothing.
  */
 
 // Browser globals missing from eslint.config.mjs's hand-maintained allowlist;
 // declared here rather than touching the shared config.
 /* global FileSystemDirectoryHandle, DOMException, BeforeUnloadEvent */
 
+/**
+ * How a run begins:
+ * - 'start':    fresh, but continues from the run file in the folder if there is one;
+ * - 'continue': keeps this tab's calibration and results after an abort/error;
+ * - 'restart':  ignores everything earlier and overwrites it.
+ */
+export type StartMode = 'start' | 'continue' | 'restart'
+
 import { defineStore } from 'pinia'
 import { watch } from 'vue'
 import type { Scan } from 'src/generated/api'
 import { useTaskStore } from 'src/stores/tasks'
 import { MockComputeBackend } from './compute/mock'
-import { createMockBatches, MOCK_PROJECT_NAME } from './mockBatches'
+import { createMockBatches, MOCK_PROJECT_NAME, MOCK_SCAN_INDEX } from './mockBatches'
 import { discoverBatches, pickSpreadBatches } from './batchDiscovery'
+import {
+  calibrationPath,
+  ensureWritePermission,
+  recallRoot,
+  rememberRoot,
+  resultPath,
+  writeJson,
+} from './storage'
+import {
+  entryFor,
+  fromCalibrationRecord,
+  loadResumeState,
+  toCalibrationRecord,
+  writeRunFile,
+  type StackingRunFile,
+} from './runFile'
 import {
   fetchScan,
   findScanTask,
@@ -62,15 +90,6 @@ export const DEMO_PROJECT = MOCK_PROJECT_NAME
 
 function directoryPickerAvailable(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window
-}
-
-function pad(value: number, width: number): string {
-  return String(value).padStart(width, '0')
-}
-
-function relativePathFor(batch: Batch): string {
-  return `${batch.projectName}/scan${pad(batch.scanIndex, 2)}/` +
-    `stacked_scan${pad(batch.scanIndex, 2)}_${pad(batch.position, 3)}.jpg`
 }
 
 function isAbortError(error: unknown): boolean {
@@ -140,6 +159,12 @@ interface StackingState {
   storageFolderName: string | null
   deleteOriginals: boolean
   abortController: AbortController | null
+  /** The folder's run file as last written; null without a folder target. */
+  runFile: StackingRunFile | null
+  /** Positions taken over from an earlier run at the last start. */
+  resumedCount: number
+  /** Results whose file was missing or changed at the last start, so they're stacked again. */
+  invalidatedCount: number
 }
 
 export const useStackingStore = defineStore('stacking', {
@@ -164,6 +189,9 @@ export const useStackingStore = defineStore('stacking', {
     // until a real compute backend exists (see the module comment).
     deleteOriginals: false,
     abortController: null,
+    runFile: null,
+    resumedCount: 0,
+    invalidatedCount: 0,
   }),
 
   getters: {
@@ -174,12 +202,22 @@ export const useStackingStore = defineStore('stacking', {
     hasSelection: (state) =>
       state.selectedProject === DEMO_PROJECT ||
       (state.selectedProject !== null && state.selectedScanIndex !== null),
+    /** An aborted or failed run of the selected scan that already has a calibration to build on. */
+    canContinue: (state) =>
+      (state.status === 'aborted' || state.status === 'error') && state.calibration !== null,
     os3StackingPending: (state) => (state.scan ? hasPendingOs3Stacking(state.scan) : false),
     canChooseFolder: () => directoryPickerAvailable(),
     downloadFallback: () => !directoryPickerAvailable(),
     // The folder dialog only exists in secure contexts (HTTPS or localhost),
     // so a missing picker usually means the page's address, not the browser.
     insecureContext: () => typeof window !== 'undefined' && !window.isSecureContext,
+    // Brave ships the folder API switched off behind a flag; worth naming.
+    braveBrowser: () => typeof navigator !== 'undefined' && 'brave' in navigator,
+    downloadEach: (state) => state.storageTarget.kind === 'download',
+    /** Project/scan the files are written for (the demo data has fixed ones). */
+    runProject: (state) => state.selectedProject ?? MOCK_PROJECT_NAME,
+    runScanIndex: (state) =>
+      state.selectedProject === DEMO_PROJECT ? MOCK_SCAN_INDEX : (state.selectedScanIndex ?? 0),
   },
 
   actions: {
@@ -196,12 +234,35 @@ export const useStackingStore = defineStore('stacking', {
         const handle = await picker({ mode: 'readwrite' })
         this.storageTarget = { kind: 'directory-handle', handle }
         this.storageFolderName = handle.name
+        await rememberRoot(handle).catch((error) => {
+          console.warn('Could not remember the storage folder.', error)
+        })
       } catch (error) {
         // AbortError: the user closed the picker without choosing anything.
         if (!(error instanceof DOMException && error.name === 'AbortError')) {
           console.error('Could not open the folder picker.', error)
         }
       }
+    },
+
+    /** Brings back the folder chosen in an earlier session (permission is asked again on Start). */
+    async restoreStorageFolder() {
+      if (!directoryPickerAvailable() || this.storageTarget.kind !== 'memory' || this.isRunning) {
+        return
+      }
+      const handle = await recallRoot()
+      if (handle && this.storageTarget.kind === 'memory') {
+        this.storageTarget = { kind: 'directory-handle', handle }
+        this.storageFolderName = handle.name
+      }
+    },
+
+    /** Without a folder: download every result as it's done, or keep them in this tab only. */
+    setDownloadEach(enabled: boolean) {
+      if (this.isRunning) {
+        return
+      }
+      this.storageTarget = enabled ? { kind: 'download' } : { kind: 'memory' }
     },
 
     async selectScan(projectName: string | null, scanIndex: number | null) {
@@ -249,11 +310,25 @@ export const useStackingStore = defineStore('stacking', {
       this.incompletePositions = discovery.incompletePositions
     },
 
-    async startRun() {
+    /** Starts a run; see `StartMode` for how earlier work is taken over. */
+    async startRun(mode: StartMode = 'start') {
       if (this.isRunning || !this.hasSelection) {
         return
       }
-      this.reset()
+      // First, before any other await: the permission prompt needs this
+      // click's user activation (a remembered folder starts without access).
+      const target = this.storageTarget
+      if (target.kind === 'directory-handle' && !(await ensureWritePermission(target.handle))) {
+        this.status = 'error'
+        this.error = `No permission to write to the folder "${target.handle.name}".`
+        return
+      }
+      if (mode === 'continue' && this.canContinue) {
+        this.error = null
+        this.progress = null
+      } else {
+        this.reset()
+      }
       this.abortController = new AbortController()
       const signal = this.abortController.signal
 
@@ -264,7 +339,7 @@ export const useStackingStore = defineStore('stacking', {
       const seenOrder: number[] = []
       window.addEventListener('beforeunload', warnBeforeUnload)
       try {
-        await backend.init()
+        const capabilities = await backend.init()
         if (!this.isDemo) {
           await this.refreshScan()
           if (this.scan && stackSizeOf(this.scan) < 2) {
@@ -278,6 +353,9 @@ export const useStackingStore = defineStore('stacking', {
             })
           }
         }
+        if (mode === 'start' && target.kind === 'directory-handle') {
+          await this.resumeFromFolder(target.handle, capabilities.id)
+        }
 
         while (!signal.aborted) {
           for (const batch of this.batches) {
@@ -287,7 +365,7 @@ export const useStackingStore = defineStore('stacking', {
           }
 
           if (!this.calibration) {
-            await this.calibrateIfReady(backend, seenOrder, signal)
+            await this.calibrateIfReady(backend, capabilities.id, seenOrder, signal)
           }
 
           if (this.calibration) {
@@ -338,6 +416,9 @@ export const useStackingStore = defineStore('stacking', {
           console.error('Stacking run failed.', error)
         }
       } finally {
+        // Also on abort/error, so no card keeps showing "Working…".
+        this.currentPosition = null
+        this.progress = null
         window.removeEventListener('beforeunload', warnBeforeUnload)
         await backend.dispose()
         this.abortController = null
@@ -349,7 +430,12 @@ export const useStackingStore = defineStore('stacking', {
      * CALIBRATION_BATCH_COUNT in capture order (`leading`); for a finished
      * scan, or a live one that ended early, OS3's evenly spread choice.
      */
-    async calibrateIfReady(backend: ComputeBackend, seenOrder: readonly number[], signal: AbortSignal) {
+    async calibrateIfReady(
+      backend: ComputeBackend,
+      backendId: string,
+      seenOrder: readonly number[],
+      signal: AbortSignal,
+    ) {
       let chosen: Batch[]
       let policy: CalibrationPolicy
       if (this.live) {
@@ -376,10 +462,73 @@ export const useStackingStore = defineStore('stacking', {
         { signal, onProgress: (p) => { this.progress = p } },
       )
       this.calibrationPolicy = policy
+
+      // A new calibration starts a new run file: results merged with other
+      // matrices must not be continued from (spec §5.4).
+      if (this.storageTarget.kind === 'directory-handle') {
+        const root = this.storageTarget.handle
+        const record = toCalibrationRecord(
+          this.runProject,
+          this.runScanIndex,
+          this.calibration,
+          policy,
+          chosen.map((b) => b.position),
+        )
+        await writeJson(root, calibrationPath(this.runProject, this.runScanIndex), record)
+        this.runFile = {
+          formatVersion: 1,
+          project: this.runProject,
+          scan_index: this.runScanIndex,
+          stackSize: this.calibration.stackSize,
+          calibrationFile: calibrationPath(this.runProject, this.runScanIndex),
+          backend: backendId,
+          positions: {},
+          updatedAt: new Date().toISOString(),
+        }
+        await writeRunFile(root, this.runFile)
+      }
+    },
+
+    /**
+     * Takes over an earlier run's calibration and intact results from the
+     * folder (spec §5.4). Results whose file went missing or changed are
+     * dropped from the run file and stacked again.
+     */
+    async resumeFromFolder(root: FileSystemDirectoryHandle, backendId: string) {
+      const stackSize = this.isDemo
+        ? (this.batches[0]?.images.length ?? 0)
+        : (this.scan ? stackSizeOf(this.scan) : 0)
+      const state = await loadResumeState(root, this.runProject, this.runScanIndex, stackSize, backendId)
+      if (!state.record) {
+        return
+      }
+      this.calibration = fromCalibrationRecord(state.record)
+      this.calibrationPolicy = state.record.policy
+      const positions: StackingRunFile['positions'] = {}
+      for (const [position, result] of state.done) {
+        this.results[position] = result
+        positions[String(position)] = state.runFile!.positions[String(position)]!
+      }
+      this.resumedCount = state.done.size
+      this.invalidatedCount = state.invalid.length
+      this.runFile = {
+        formatVersion: 1,
+        project: this.runProject,
+        scan_index: this.runScanIndex,
+        stackSize,
+        calibrationFile: calibrationPath(this.runProject, this.runScanIndex),
+        backend: backendId,
+        positions,
+        updatedAt: new Date().toISOString(),
+      }
+      if (state.invalid.length > 0 || !state.runFile) {
+        await writeRunFile(root, this.runFile)
+      }
     },
 
     async stackOne(backend: ComputeBackend, batch: Batch, signal: AbortSignal) {
       this.currentPosition = batch.position
+      const relativePath = resultPath(this.runProject, this.runScanIndex, batch.position)
       const result = await backend.stackBatch(
         {
           batch,
@@ -387,14 +536,28 @@ export const useStackingStore = defineStore('stacking', {
           tilePlan: { kind: 'untiled' },
           numberFormat: { bitsPerChannel: 8, channels: 3 },
           output: {
-            relativePath: relativePathFor(batch),
+            relativePath,
             encoding: { format: 'jpeg', quality: DEFAULT_JPEG_QUALITY },
             target: this.storageTarget,
           },
         },
         { signal, onProgress: (p) => { this.progress = p } },
       )
-      this.results[batch.position] = result
+      if (result.delivery.kind === 'verified' && this.storageTarget.kind === 'directory-handle' && this.runFile) {
+        // Record what is actually on disk (fresh read), then persist the run
+        // file after every position so a crash loses at most the one in progress.
+        const root = this.storageTarget.handle
+        const entry = await entryFor(root, relativePath)
+        this.runFile = {
+          ...this.runFile,
+          positions: { ...this.runFile.positions, [String(batch.position)]: entry },
+          updatedAt: entry.stackedAt,
+        }
+        await writeRunFile(root, this.runFile)
+        this.results[batch.position] = { ...result, byteLength: entry.byteLength, sha256: entry.sha256 }
+      } else {
+        this.results[batch.position] = result
+      }
       if (result.delivery.kind === 'returned') {
         this.resultUrls[batch.position] = URL.createObjectURL(result.delivery.blob)
       }
@@ -411,6 +574,9 @@ export const useStackingStore = defineStore('stacking', {
       }
       this.calibration = null
       this.calibrationPolicy = null
+      this.runFile = null
+      this.resumedCount = 0
+      this.invalidatedCount = 0
       this.results = {}
       this.resultUrls = {}
       this.status = 'idle'

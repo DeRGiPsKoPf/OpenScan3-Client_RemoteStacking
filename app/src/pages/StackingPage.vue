@@ -53,6 +53,7 @@ function onScanChange(scanIndex: number | null) {
 
 onMounted(() => {
   void projectsStore.fetchProjects()
+  void store.restoreStorageFolder()
 })
 
 const progressLabel = computed(() => {
@@ -166,15 +167,30 @@ function downloadResult(position: number) {
             </div>
             <div v-else-if="store.insecureContext" class="text-body2 text-orange-9">
               Saving to a folder needs a secure connection (HTTPS, or this page
-              opened as localhost) — results download individually instead.
+              opened as localhost).
+            </div>
+            <div v-else-if="store.downloadFallback && store.braveBrowser" class="text-body2 text-orange-9">
+              Brave has saving to a folder switched off. To use it, open
+              <code>brave://flags/#file-system-access-api</code>, enable it and
+              restart Brave.
             </div>
             <div v-else-if="store.downloadFallback" class="text-body2 text-orange-9">
-              This browser can't save to a folder (Chrome or Edge can) —
-              results download individually instead.
+              This browser can't save to a folder (Chrome or Edge can).
             </div>
             <div v-else class="text-body2 text-grey-7">
               No folder chosen yet — results will only be shown here, not saved.
             </div>
+          </div>
+          <q-toggle
+            v-if="store.downloadFallback"
+            class="q-mt-sm"
+            :model-value="store.downloadEach"
+            :disable="store.isRunning"
+            label="Download every result as soon as it's done"
+            @update:model-value="store.setDownloadEach"
+          />
+          <div v-if="store.downloadFallback && !store.downloadEach" class="text-caption text-grey-7">
+            Otherwise results stay in this tab; download them one by one below.
           </div>
         </q-card-section>
 
@@ -196,11 +212,25 @@ function downloadResult(position: number) {
       <q-card flat bordered>
         <q-card-section class="row items-center q-gutter-md">
           <BaseButtonPrimary
+            v-if="store.canContinue"
+            label="Continue"
+            icon="play_arrow"
+            @click="store.startRun('continue')"
+          />
+          <BaseButtonPrimary
+            v-else
             label="Start"
             icon="play_arrow"
             :disable="store.isRunning || !store.hasSelection"
             :loading="store.isRunning && store.status !== 'waiting'"
             @click="store.startRun()"
+          />
+          <q-btn
+            v-if="store.canContinue"
+            flat
+            label="Start over"
+            icon="restart_alt"
+            @click="store.startRun('restart')"
           />
           <q-btn
             v-if="store.isRunning"
@@ -220,6 +250,16 @@ function downloadResult(position: number) {
         />
         <q-card-section v-if="store.isRunning && store.progress" class="q-pt-none">
           <div class="text-caption text-grey-7">{{ progressLabel }}</div>
+        </q-card-section>
+        <q-card-section v-if="store.resumedCount || store.invalidatedCount" class="q-pt-none">
+          <div class="text-caption text-grey-8">
+            Continued an earlier run from the folder: {{ store.resumedCount }}
+            positions already done.
+            <span v-if="store.invalidatedCount" class="text-orange-9">
+              {{ store.invalidatedCount === 1 ? '1 saved result was' : `${store.invalidatedCount} saved results were` }}
+              missing or changed and {{ store.invalidatedCount === 1 ? 'is' : 'are' }} stacked again.
+            </span>
+          </div>
         </q-card-section>
       </q-card>
 
