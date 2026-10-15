@@ -106,6 +106,69 @@ export async function sha256Hex(blob: Blob): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
+// --- Notes about earlier runs ---------------------------------------------------
+// One small note per scan in localStorage for folder-backed runs: how far the
+// last run got, into which folder, and how it ended. The folder's run file is
+// the real record, but it can't be read before the user grants access again
+// (after a reload), so these notes are what the page shows and offers to
+// continue from. A note still "running" when the page loads means the tab
+// was closed or crashed mid-run.
+
+export type RunNoteState =
+  | 'running'
+  /** Was running when the tab went away; the user has seen and dismissed the offer. */
+  | 'interrupted'
+  | 'aborted'
+  | 'error'
+  | 'done'
+
+export interface RunNote {
+  readonly project: string
+  /** null for the demo data. */
+  readonly scanIndex: number | null
+  readonly stacked: number
+  readonly total: number
+  readonly folderName: string
+  /** Where the photos came from; a local Source has to be chosen again before continuing. */
+  readonly source?: 'scanner' | 'local'
+  readonly state: RunNoteState
+  /** ISO 8601. */
+  readonly updatedAt: string
+}
+
+const RUN_NOTES_KEY = 'os3-stacking.runNotes'
+/** Enough history for anyone's recent scans; older notes are dropped. */
+const MAX_RUN_NOTES = 50
+
+export function runNoteKey(project: string, scanIndex: number | null): string {
+  return `${project}::${scanIndex ?? '-'}`
+}
+
+export function loadRunNotes(): Record<string, RunNote> {
+  try {
+    const raw = localStorage.getItem(RUN_NOTES_KEY)
+    return raw ? (JSON.parse(raw) as Record<string, RunNote>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** Stores `note` and returns all notes as now stored. */
+export function saveRunNote(note: RunNote): Record<string, RunNote> {
+  const notes = { ...loadRunNotes(), [runNoteKey(note.project, note.scanIndex)]: note }
+  const kept = Object.fromEntries(
+    Object.entries(notes)
+      .sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt))
+      .slice(0, MAX_RUN_NOTES),
+  )
+  try {
+    localStorage.setItem(RUN_NOTES_KEY, JSON.stringify(kept))
+  } catch {
+    // Storage blocked or full: the notes are a convenience only.
+  }
+  return kept
+}
+
 // --- Remembering the chosen folder ------------------------------------------
 // Directory handles survive in IndexedDB (they're structured-cloneable), so a
 // reload doesn't need another folder dialog — only a permission prompt, which
@@ -137,36 +200,91 @@ async function withStore<T>(mode: 'readonly' | 'readwrite', run: (store: IDBObje
   }
 }
 
-export async function rememberRoot(handle: FileSystemDirectoryHandle): Promise<void> {
-  await withStore('readwrite', (store) => store.put(handle, ROOT_KEY))
+/** The Source folder (local photos) is remembered separately from the Target. */
+const SOURCE_KEY = 'sourceRoot'
+
+async function rememberHandle(key: string, handle: FileSystemDirectoryHandle): Promise<void> {
+  await withStore('readwrite', (store) => store.put(handle, key))
 }
 
-export async function recallRoot(): Promise<FileSystemDirectoryHandle | null> {
+async function recallHandle(key: string): Promise<FileSystemDirectoryHandle | null> {
   try {
-    const handle = await withStore<unknown>('readonly', (store) => store.get(ROOT_KEY))
+    const handle = await withStore<unknown>('readonly', (store) => store.get(key))
     return (handle as FileSystemDirectoryHandle | undefined) ?? null
   } catch (error) {
-    console.warn('Could not restore the storage folder.', error)
+    console.warn('Could not restore a remembered folder.', error)
     return null
   }
 }
 
+export const rememberRoot = (handle: FileSystemDirectoryHandle) => rememberHandle(ROOT_KEY, handle)
+export const recallRoot = () => recallHandle(ROOT_KEY)
+export const rememberSourceRoot = (handle: FileSystemDirectoryHandle) => rememberHandle(SOURCE_KEY, handle)
+export const recallSourceRoot = () => recallHandle(SOURCE_KEY)
+
+type AccessMode = 'read' | 'readwrite'
+
 type PermissionHandle = FileSystemDirectoryHandle & {
-  queryPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>
-  requestPermission?: (options: { mode: 'readwrite' }) => Promise<PermissionState>
+  queryPermission?: (options: { mode: AccessMode }) => Promise<PermissionState>
+  requestPermission?: (options: { mode: AccessMode }) => Promise<PermissionState>
 }
 
 /**
- * Makes sure we may write to `handle`. Must be called before any other await
- * in a click handler: the permission prompt needs the click's user activation.
+ * Makes sure we may access `handle`. Asking needs the click's user activation,
+ * which a permission prompt uses up: two prompts can't follow one click. So
+ * this returns 'needs-click' instead of throwing when the browser refuses to
+ * ask, and the caller can ask the user to click once more.
  */
-export async function ensureWritePermission(handle: FileSystemDirectoryHandle): Promise<boolean> {
+export async function ensurePermission(
+  handle: FileSystemDirectoryHandle,
+  mode: AccessMode,
+): Promise<'granted' | 'denied' | 'needs-click'> {
   const h = handle as PermissionHandle
   if (!h.queryPermission || !h.requestPermission) {
-    return true
+    return 'granted'
   }
-  if ((await h.queryPermission({ mode: 'readwrite' })) === 'granted') {
-    return true
+  if ((await h.queryPermission({ mode })) === 'granted') {
+    return 'granted'
   }
-  return (await h.requestPermission({ mode: 'readwrite' })) === 'granted'
+  try {
+    return (await h.requestPermission({ mode })) === 'granted' ? 'granted' : 'denied'
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'SecurityError') {
+      return 'needs-click'
+    }
+    throw error
+  }
+}
+
+export async function ensureWritePermission(handle: FileSystemDirectoryHandle): Promise<boolean> {
+  return (await ensurePermission(handle, 'readwrite')) === 'granted'
+}
+
+/** Async iteration over a directory's entries; not in every TypeScript DOM lib yet. */
+type IterableDirectory = FileSystemDirectoryHandle & {
+  values(): AsyncIterable<FileSystemDirectoryHandle | FileSystemFileHandle>
+}
+
+/**
+ * All files below `dir` whose name `accept`s, up to two folder levels down
+ * (a scan folder, or a project folder with scanXX subfolders). OS3's own
+ * `stacked` output folders are skipped. Returns File snapshots; their bytes
+ * are only read when a position is stacked.
+ */
+export async function collectFiles(
+  dir: FileSystemDirectoryHandle,
+  accept: (name: string) => boolean,
+  depth = 2,
+): Promise<File[]> {
+  const files: File[] = []
+  for await (const entry of (dir as IterableDirectory).values()) {
+    if (entry.kind === 'file') {
+      if (accept(entry.name)) {
+        files.push(await (entry as FileSystemFileHandle).getFile())
+      }
+    } else if (depth > 0 && entry.name !== 'stacked') {
+      files.push(...await collectFiles(entry as FileSystemDirectoryHandle, accept, depth - 1))
+    }
+  }
+  return files
 }

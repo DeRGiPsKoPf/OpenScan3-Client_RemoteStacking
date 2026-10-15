@@ -89,6 +89,46 @@ export function discoverBatches(
   return { batches, incompletePositions }
 }
 
+/** Scan indexes (XX) that occur in `photos`, ascending. */
+export function scanIndexesIn(photos: readonly string[]): number[] {
+  const indexes = new Set<number>()
+  for (const photoPath of photos) {
+    const parsed = parsePhotoName(photoPath)
+    if (parsed) {
+      indexes.add(parsed.scanIndex)
+    }
+  }
+  return [...indexes].sort((a, b) => a - b)
+}
+
+/**
+ * Stack size of a scan known only from its files (a local folder has no scan
+ * settings): the most common number of focus steps per position. Unlike
+ * OS3's "count the first position", one damaged position can't skew it.
+ */
+export function inferStackSize(photos: readonly string[], scanIndex: number): number {
+  const perPosition = new Map<number, number>()
+  for (const photoPath of photos) {
+    const parsed = parsePhotoName(photoPath)
+    if (parsed && parsed.scanIndex === scanIndex) {
+      perPosition.set(parsed.position, (perPosition.get(parsed.position) ?? 0) + 1)
+    }
+  }
+  const frequency = new Map<number, number>()
+  for (const count of perPosition.values()) {
+    frequency.set(count, (frequency.get(count) ?? 0) + 1)
+  }
+  let best = 0
+  let bestFrequency = 0
+  for (const [count, times] of frequency) {
+    if (times > bestFrequency || (times === bestFrequency && count > best)) {
+      best = count
+      bestFrequency = times
+    }
+  }
+  return best
+}
+
 /**
  * OS3's `spread` choice: `count` batches at linspace(0, n-1, count) over the
  * batches sorted by position. OS3 itself uses file-system order; position

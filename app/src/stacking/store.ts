@@ -39,14 +39,28 @@ import type { Scan } from 'src/generated/api'
 import { useTaskStore } from 'src/stores/tasks'
 import { MockComputeBackend } from './compute/mock'
 import { createMockBatches, MOCK_PROJECT_NAME, MOCK_SCAN_INDEX } from './mockBatches'
-import { discoverBatches, pickSpreadBatches } from './batchDiscovery'
+import {
+  discoverBatches,
+  inferStackSize,
+  parsePhotoName,
+  pickSpreadBatches,
+  scanIndexesIn,
+} from './batchDiscovery'
 import {
   calibrationPath,
-  ensureWritePermission,
+  collectFiles,
+  ensurePermission,
+  recallSourceRoot,
+  rememberSourceRoot,
+  loadRunNotes,
   recallRoot,
   rememberRoot,
   resultPath,
+  runNoteKey,
+  saveRunNote,
   writeJson,
+  type RunNote,
+  type RunNoteState,
 } from './storage'
 import {
   entryFor,
@@ -84,6 +98,9 @@ const CALIBRATION_BATCH_COUNT = 3
 
 /** Re-read the scan at least this often while live, in case a WebSocket event was missed. */
 const FALLBACK_POLL_MS = 15000
+
+/** False while the mock backend (placeholder images) is the only compute path. */
+const REAL_COMPUTE_AVAILABLE = false
 
 /** Pseudo project for the built-in demo data; offered in dev builds only. */
 export const DEMO_PROJECT = MOCK_PROJECT_NAME
@@ -165,7 +182,27 @@ interface StackingState {
   resumedCount: number
   /** Results whose file was missing or changed at the last start, so they're stacked again. */
   invalidatedCount: number
+  /** Per scan: how its last folder-backed run went (see storage.ts). */
+  runNotes: Record<string, RunNote>
+  /** Where the photos come from: the scanner's API, or a folder on this computer. */
+  sourceKind: 'scanner' | 'local'
+  /** Name of the chosen local Source folder (also used as project name for the Target paths). */
+  localSourceName: string | null
+  /** Scan indexes found in the local Source folder. */
+  localScanIndexes: number[]
+  localPhotoCount: number
+  localSourceLoading: boolean
+  /** The last local Source folder chosen with the folder dialog (from IndexedDB after a reload). */
+  rememberedSourceHandle: FileSystemDirectoryHandle | null
+  /** A hint for the user that isn't an error, e.g. "click once more". */
+  notice: string | null
 }
+
+/**
+ * The local Source's files, by file name. Kept outside the store's reactive
+ * state on purpose: thousands of File objects gain nothing from reactivity.
+ */
+let localFiles = new Map<string, File>()
 
 export const useStackingStore = defineStore('stacking', {
   state: (): StackingState => ({
@@ -192,15 +229,24 @@ export const useStackingStore = defineStore('stacking', {
     runFile: null,
     resumedCount: 0,
     invalidatedCount: 0,
+    runNotes: {},
+    sourceKind: 'scanner',
+    localSourceName: null,
+    localScanIndexes: [],
+    localPhotoCount: 0,
+    localSourceLoading: false,
+    rememberedSourceHandle: null,
+    notice: null,
   }),
 
   getters: {
     positions: (state) => state.batches.map((b) => b.position),
     isRunning: (state) =>
       state.status === 'calibrating' || state.status === 'stacking' || state.status === 'waiting',
-    isDemo: (state) => state.selectedProject === DEMO_PROJECT,
+    isDemo: (state) => state.sourceKind === 'scanner' && state.selectedProject === DEMO_PROJECT,
+    isLocal: (state) => state.sourceKind === 'local',
     hasSelection: (state) =>
-      state.selectedProject === DEMO_PROJECT ||
+      (state.sourceKind === 'scanner' && state.selectedProject === DEMO_PROJECT) ||
       (state.selectedProject !== null && state.selectedScanIndex !== null),
     /** An aborted or failed run of the selected scan that already has a calibration to build on. */
     canContinue: (state) =>
@@ -214,6 +260,44 @@ export const useStackingStore = defineStore('stacking', {
     // Brave ships the folder API switched off behind a flag; worth naming.
     braveBrowser: () => typeof navigator !== 'undefined' && 'brave' in navigator,
     downloadEach: (state) => state.storageTarget.kind === 'download',
+    /**
+     * Deleting originals on the Pi (spec §5.3): never while results are
+     * placeholders (mock backend), never without a verifiable Target, never
+     * for a local Source (its files aren't on the Pi). Always false until a
+     * real compute backend exists.
+     */
+    deletionAvailable: (state) =>
+      REAL_COMPUTE_AVAILABLE && state.sourceKind === 'scanner' && state.storageTarget.kind === 'directory-handle',
+    /** What the deletion step must check: the toggle only counts while deletion is available. */
+    willDeleteOriginals(): boolean {
+      return this.deleteOriginals && this.deletionAvailable
+    },
+    /**
+     * The most recent run that was still going when its tab went away and
+     * hasn't been dismissed — offered as a banner. Needs a folder to continue.
+     */
+    interruptedRun: (state): RunNote | null => {
+      if (state.storageTarget.kind !== 'directory-handle') {
+        return null
+      }
+      // A local run can only continue with one click if its Source folder is
+      // the remembered one (chosen with the folder dialog, not a file input).
+      const running = Object.values(state.runNotes).filter((note) =>
+        note.state === 'running' &&
+        (note.source !== 'local' || note.project === state.rememberedSourceHandle?.name))
+      return running.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0] ?? null
+    },
+    /** The selected scan's note, shown next to Start while no run is going. */
+    previousRun: (state): RunNote | null =>
+      state.selectedProject === null
+        ? null
+        : (state.runNotes[runNoteKey(state.selectedProject, state.selectedScanIndex)] ?? null),
+    /** Whether the chosen folder is (by name) the one the previous run wrote to. */
+    previousRunFolderMatches(): boolean {
+      const note = this.previousRun
+      return note !== null && this.storageTarget.kind === 'directory-handle' &&
+        this.storageTarget.handle.name === note.folderName
+    },
     /** Project/scan the files are written for (the demo data has fixed ones). */
     runProject: (state) => state.selectedProject ?? MOCK_PROJECT_NAME,
     runScanIndex: (state) =>
@@ -245,16 +329,142 @@ export const useStackingStore = defineStore('stacking', {
       }
     },
 
-    /** Brings back the folder chosen in an earlier session (permission is asked again on Start). */
+    /**
+     * Brings back the folder chosen in an earlier session (permission is
+     * asked again on Start) and notices a run that ended unexpectedly.
+     */
     async restoreStorageFolder() {
-      if (!directoryPickerAvailable() || this.storageTarget.kind !== 'memory' || this.isRunning) {
+      if (!directoryPickerAvailable() || this.isRunning) {
         return
       }
-      const handle = await recallRoot()
-      if (handle && this.storageTarget.kind === 'memory') {
-        this.storageTarget = { kind: 'directory-handle', handle }
-        this.storageFolderName = handle.name
+      if (this.storageTarget.kind === 'memory') {
+        const handle = await recallRoot()
+        if (handle && this.storageTarget.kind === 'memory') {
+          this.storageTarget = { kind: 'directory-handle', handle }
+          this.storageFolderName = handle.name
+        }
       }
+      this.rememberedSourceHandle = await recallSourceRoot()
+      this.runNotes = loadRunNotes()
+    },
+
+    /**
+     * One click to pick an interrupted run back up. Permissions come first,
+     * while the click still counts as a user action: the Source folder's (for
+     * a local run), then the Target's. Each prompt uses up the click, so if
+     * both are needed the user is asked to click once more (`notice`). Only
+     * then the photos are read and the run starts from the run file.
+     */
+    async continueInterruptedRun() {
+      const run = this.interruptedRun
+      const target = this.storageTarget
+      if (!run || this.isRunning || target.kind !== 'directory-handle') {
+        return
+      }
+      this.notice = null
+      const source = run.source === 'local' ? this.rememberedSourceHandle : null
+      if (run.source === 'local' && !source) {
+        return
+      }
+      const checks: [FileSystemDirectoryHandle, 'read' | 'readwrite', string][] = [
+        ...(source ? [[source, 'read', 'Source'] as [FileSystemDirectoryHandle, 'read', string]] : []),
+        [target.handle, 'readwrite', 'Target'],
+      ]
+      for (const [handle, mode, role] of checks) {
+        const permission = await ensurePermission(handle, mode)
+        if (permission === 'needs-click') {
+          this.notice = `Click Continue once more to allow access to the ${role} folder "${handle.name}".`
+          return
+        }
+        if (permission === 'denied') {
+          this.error = `No permission for the ${role} folder "${handle.name}".`
+          return
+        }
+      }
+      if (source) {
+        await this.loadLocalSourceFolder(source)
+        this.selectLocalScan(run.scanIndex)
+      } else {
+        await this.selectScan(run.project, run.scanIndex)
+      }
+      if (this.error) {
+        return
+      }
+      await this.startRun('start')
+    },
+
+    /**
+     * Lets the user pick the local Source folder with the browser's folder
+     * dialog (read access only — no "upload files?" question, unlike a file
+     * input, and the folder can be remembered for resuming). Returns false
+     * where the dialog doesn't exist, so the page falls back to a file input.
+     */
+    async chooseSourceFolder(): Promise<boolean> {
+      if (!directoryPickerAvailable() || this.isRunning) {
+        return directoryPickerAvailable()
+      }
+      let handle: FileSystemDirectoryHandle
+      try {
+        const picker = (window as unknown as {
+          showDirectoryPicker: (options?: {
+            id?: string
+            mode?: 'read' | 'readwrite'
+            startIn?: FileSystemDirectoryHandle
+          }) => Promise<FileSystemDirectoryHandle>
+        }).showDirectoryPicker
+        handle = await picker({
+          id: 'os3-stacking-source',
+          mode: 'read',
+          ...(this.rememberedSourceHandle ? { startIn: this.rememberedSourceHandle } : {}),
+        })
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'AbortError')) {
+          console.error('Could not open the folder picker.', error)
+        }
+        return true
+      }
+      await this.loadLocalSourceFolder(handle)
+      this.rememberedSourceHandle = handle
+      await rememberSourceRoot(handle).catch((error) => {
+        console.warn('Could not remember the source folder.', error)
+      })
+      return true
+    },
+
+    /** Reads the photo list of a local Source folder (needs read permission already). */
+    async loadLocalSourceFolder(handle: FileSystemDirectoryHandle) {
+      this.localSourceLoading = true
+      try {
+        const files = await collectFiles(handle, (name) => parsePhotoName(name) !== null)
+        this.applyLocalFiles(files, handle.name)
+      } finally {
+        this.localSourceLoading = false
+      }
+    },
+
+    /** Hides the banner; the scan keeps its note ("stopped unexpectedly") for when it's selected. */
+    dismissInterruptedRun() {
+      const run = this.interruptedRun
+      if (run) {
+        this.runNotes = saveRunNote({ ...run, state: 'interrupted' })
+      }
+    },
+
+    /** Updates the selected scan's note; folder-backed runs only (nothing else can be continued). */
+    noteRun(state: RunNoteState) {
+      if (this.storageTarget.kind !== 'directory-handle' || this.selectedProject === null) {
+        return
+      }
+      this.runNotes = saveRunNote({
+        project: this.selectedProject,
+        scanIndex: this.selectedScanIndex,
+        stacked: Object.keys(this.results).length,
+        total: this.scan?.settings?.points ?? this.batches.length,
+        folderName: this.storageTarget.handle.name,
+        source: this.sourceKind,
+        state,
+        updatedAt: new Date().toISOString(),
+      })
     },
 
     /** Without a folder: download every result as it's done, or keep them in this tab only. */
@@ -265,14 +475,82 @@ export const useStackingStore = defineStore('stacking', {
       this.storageTarget = enabled ? { kind: 'download' } : { kind: 'memory' }
     },
 
+    /** Switches to a local Source; the folder itself comes from setLocalSource(). */
+    useLocalSource() {
+      if (this.isRunning) {
+        return
+      }
+      this.selectLocalScan(this.localScanIndexes[0] ?? null)
+    },
+
+    /**
+     * Fallback where the folder dialog doesn't exist (Firefox, Safari, plain
+     * HTTP): the files of a file input with folder selection. Works
+     * everywhere, but the browser asks whether to "upload" them (nothing is
+     * uploaded) and the folder can't be remembered for resuming.
+     */
+    setLocalSource(files: readonly File[]) {
+      if (this.isRunning) {
+        return
+      }
+      const relative = (files[0] as (File & { webkitRelativePath?: string }) | undefined)?.webkitRelativePath ?? ''
+      this.applyLocalFiles(files, relative.split('/')[0] || 'local')
+    },
+
+    /** Keeps only OS3 photo names from `files` and selects the first scan found. */
+    applyLocalFiles(files: readonly File[], folderName: string) {
+      localFiles = new Map()
+      for (const file of files) {
+        if (parsePhotoName(file.name)) {
+          localFiles.set(file.name, file)
+        }
+      }
+      this.localSourceName = folderName
+      this.localPhotoCount = localFiles.size
+      this.localScanIndexes = scanIndexesIn([...localFiles.keys()])
+      this.selectLocalScan(this.localScanIndexes[0] ?? null)
+    },
+
+    /** Selects one scan of the local Source. A finished scan: never live, OS3's spread calibration. */
+    selectLocalScan(scanIndex: number | null) {
+      if (this.isRunning) {
+        return
+      }
+      this.reset()
+      this.sourceKind = 'local'
+      // Nothing on the Pi belongs to a local Source.
+      this.deleteOriginals = false
+      this.selectedProject = this.localSourceName
+      this.selectedScanIndex = this.localSourceName === null ? null : scanIndex
+      this.scan = null
+      this.live = false
+      this.batches = []
+      this.incompletePositions = []
+      if (this.selectedScanIndex === null) {
+        return
+      }
+      const names = [...localFiles.keys()]
+      const discovery = discoverBatches(
+        this.localSourceName!,
+        this.selectedScanIndex,
+        names,
+        inferStackSize(names, this.selectedScanIndex),
+        (name) => ({ kind: 'blob', blob: localFiles.get(name)! }),
+      )
+      this.batches = discovery.batches
+      this.incompletePositions = discovery.incompletePositions
+    },
+
     async selectScan(projectName: string | null, scanIndex: number | null) {
       if (this.isRunning) {
         return
       }
       this.reset()
+      this.sourceKind = 'scanner'
       this.selectedProject = projectName
       this.selectedScanIndex = scanIndex
       this.scan = null
+      this.live = false
       this.batches = []
       this.incompletePositions = []
       if (projectName === DEMO_PROJECT) {
@@ -293,7 +571,7 @@ export const useStackingStore = defineStore('stacking', {
     async refreshScan() {
       const projectName = this.selectedProject
       const scanIndex = this.selectedScanIndex
-      if (projectName === null || scanIndex === null || projectName === DEMO_PROJECT) {
+      if (projectName === null || scanIndex === null || this.isDemo || this.isLocal) {
         return
       }
       const scan = await fetchScan(projectName, scanIndex)
@@ -318,10 +596,18 @@ export const useStackingStore = defineStore('stacking', {
       // First, before any other await: the permission prompt needs this
       // click's user activation (a remembered folder starts without access).
       const target = this.storageTarget
-      if (target.kind === 'directory-handle' && !(await ensureWritePermission(target.handle))) {
-        this.status = 'error'
-        this.error = `No permission to write to the folder "${target.handle.name}".`
-        return
+      this.notice = null
+      if (target.kind === 'directory-handle') {
+        const permission = await ensurePermission(target.handle, 'readwrite')
+        if (permission === 'needs-click') {
+          this.notice = `Click once more to allow access to the Target folder "${target.handle.name}".`
+          return
+        }
+        if (permission === 'denied') {
+          this.status = 'error'
+          this.error = `No permission to write to the Target folder "${target.handle.name}".`
+          return
+        }
       }
       if (mode === 'continue' && this.canContinue) {
         this.error = null
@@ -340,7 +626,10 @@ export const useStackingStore = defineStore('stacking', {
       window.addEventListener('beforeunload', warnBeforeUnload)
       try {
         const capabilities = await backend.init()
-        if (!this.isDemo) {
+        if (this.isLocal && (this.batches[0]?.images.length ?? 0) < 2) {
+          throw new Error('These photos have no focus brackets (one photo per position) — nothing to stack.')
+        }
+        if (!this.isDemo && !this.isLocal) {
           await this.refreshScan()
           if (this.scan && stackSizeOf(this.scan) < 2) {
             throw new Error('This scan has no focus brackets (focus stacks = 1) — nothing to stack.')
@@ -356,6 +645,7 @@ export const useStackingStore = defineStore('stacking', {
         if (mode === 'start' && target.kind === 'directory-handle') {
           await this.resumeFromFolder(target.handle, capabilities.id)
         }
+        this.noteRun('running')
 
         while (!signal.aborted) {
           for (const batch of this.batches) {
@@ -419,6 +709,11 @@ export const useStackingStore = defineStore('stacking', {
         // Also on abort/error, so no card keeps showing "Working…".
         this.currentPosition = null
         this.progress = null
+        // How the run ended, for when this scan is selected again. (A closed
+        // tab never gets here: its note stays "running".)
+        if (this.status === 'done' || this.status === 'aborted' || this.status === 'error') {
+          this.noteRun(this.status)
+        }
         window.removeEventListener('beforeunload', warnBeforeUnload)
         await backend.dispose()
         this.abortController = null
@@ -495,7 +790,7 @@ export const useStackingStore = defineStore('stacking', {
      * dropped from the run file and stacked again.
      */
     async resumeFromFolder(root: FileSystemDirectoryHandle, backendId: string) {
-      const stackSize = this.isDemo
+      const stackSize = this.isDemo || this.isLocal
         ? (this.batches[0]?.images.length ?? 0)
         : (this.scan ? stackSizeOf(this.scan) : 0)
       const state = await loadResumeState(root, this.runProject, this.runScanIndex, stackSize, backendId)
@@ -555,6 +850,7 @@ export const useStackingStore = defineStore('stacking', {
         }
         await writeRunFile(root, this.runFile)
         this.results[batch.position] = { ...result, byteLength: entry.byteLength, sha256: entry.sha256 }
+        this.noteRun('running')
       } else {
         this.results[batch.position] = result
       }
