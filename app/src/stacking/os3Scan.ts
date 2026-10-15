@@ -46,8 +46,25 @@ export function photoUrl(projectName: string, scanIndex: number, photoPath: stri
   )
 }
 
-/** The scan task capturing `projectName`/`scanIndex`, newest first if OS3 kept several. */
-export function findScanTask(tasks: readonly Task[], projectName: string, scanIndex: number): Task | null {
+/**
+ * The scan task capturing `projectName`/`scanIndex`. Matched by the scan's
+ * own `task_id` first: tasks that first reach the client as WebSocket
+ * updates carry no `run_args` (seen on OS3 v0.9), so matching by arguments
+ * only works for tasks loaded over REST. Falls back to the arguments,
+ * newest first if OS3 kept several.
+ */
+export function findScanTask(
+  tasks: readonly Task[],
+  projectName: string,
+  scanIndex: number,
+  taskId?: string | null,
+): Task | null {
+  if (taskId) {
+    const byId = tasks.find((task) => task.id === taskId)
+    if (byId) {
+      return byId
+    }
+  }
   let newest: Task | null = null
   for (const task of tasks) {
     if (task.task_type !== SCAN_TASK_TYPE || !Array.isArray(task.run_args)) {

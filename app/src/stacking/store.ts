@@ -82,10 +82,15 @@ function isAbortError(error: unknown): boolean {
  * the client's task store), after `FALLBACK_POLL_MS`, or on abort —
  * whichever comes first. The caller re-reads the scan in every case.
  */
-function waitForScanChange(projectName: string, scanIndex: number, signal: AbortSignal): Promise<void> {
+function waitForScanChange(
+  projectName: string,
+  scanIndex: number,
+  taskId: string | null,
+  signal: AbortSignal,
+): Promise<void> {
   const taskStore = useTaskStore()
   const signature = () => {
-    const task = findScanTask(taskStore.tasks, projectName, scanIndex)
+    const task = findScanTask(taskStore.tasks, projectName, scanIndex, taskId)
     return task ? `${task.status}:${task.progress?.current ?? ''}` : ''
   }
   return new Promise((resolve) => {
@@ -172,6 +177,9 @@ export const useStackingStore = defineStore('stacking', {
     os3StackingPending: (state) => (state.scan ? hasPendingOs3Stacking(state.scan) : false),
     canChooseFolder: () => directoryPickerAvailable(),
     downloadFallback: () => !directoryPickerAvailable(),
+    // The folder dialog only exists in secure contexts (HTTPS or localhost),
+    // so a missing picker usually means the page's address, not the browser.
+    insecureContext: () => typeof window !== 'undefined' && !window.isSecureContext,
   },
 
   actions: {
@@ -302,7 +310,12 @@ export const useStackingStore = defineStore('stacking', {
           this.status = 'waiting'
           this.currentPosition = null
           this.progress = null
-          await waitForScanChange(this.selectedProject!, this.selectedScanIndex!, signal)
+          await waitForScanChange(
+            this.selectedProject!,
+            this.selectedScanIndex!,
+            this.scan?.task_id ?? null,
+            signal,
+          )
           if (!signal.aborted) {
             await this.refreshScan()
           }

@@ -164,8 +164,13 @@ function downloadResult(position: number) {
             <div v-if="store.storageFolderName" class="text-body2">
               Saving to: <strong>{{ store.storageFolderName }}</strong>
             </div>
+            <div v-else-if="store.insecureContext" class="text-body2 text-orange-9">
+              Saving to a folder needs a secure connection (HTTPS, or this page
+              opened as localhost) — results download individually instead.
+            </div>
             <div v-else-if="store.downloadFallback" class="text-body2 text-orange-9">
-              Your browser has no folder-access API — results download individually instead.
+              This browser can't save to a folder (Chrome or Edge can) —
+              results download individually instead.
             </div>
             <div v-else class="text-body2 text-grey-7">
               No folder chosen yet — results will only be shown here, not saved.
