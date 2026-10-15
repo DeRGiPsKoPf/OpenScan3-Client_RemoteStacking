@@ -1,37 +1,48 @@
 # Handoff – current state of work
 
-**Updated:** 2026-10-14 · branch `feature/stacking-tab` (code commit `e81ec19`), in sync with `origin` · base: upstream
-`develop` `d4da05e` (release 0.8.0), upstream hasn't moved since (checked 2026-10-14)
+**Updated:** 2026-10-15 · branch `feature/stacking-tab`, in sync with `origin` · base: upstream `develop` `d4da05e`
+(release 0.8.0), upstream unchanged (checked 2026-10-15)
 
 Project-level state (steps, decisions): `../os3-focus-stacking/HANDOFF.md`.
 
 ## Current goal
 
-**Step 3a – live stacking hookup:** replace the mock batches with a real project/scan from OS3, listen to the WebSocket
-progress, stack positions while the scan runs, two-stage deletion, `beforeunload` warning, resume from the run file.
-Not started.
+**Step 3a – live stacking hookup.** Done: real scan selection, live stacking, `beforeunload` warning. Open: run file +
+resume, two-stage deletion.
 
 ## Last state
 
-- `e81ec19` `feat(stacking)`: Stacking tab against a mock compute backend (`app/src/stacking/*`, `StackingPage.vue`,
-  `StackingResultCard.vue`, one route, one nav entry). Tested in the browser against the dev server: full run, progress,
-  results with download, abort. ESLint clean, build OK (at the time of Step 3, on the laptop).
-- 2026-10-14: became its own repo next to `os3-focus-stacking` (before: `client/` inside it); `CLAUDE.md` and
-  `HANDOFF.md` added. Remotes renamed to the usual convention: `origin` = private repo, `upstream` = OpenScan3-Client
-  (push disabled), so a plain clone on another PC matches.
+- `c2e6750` `fix(stacking)`: scan task matched by `scan.task_id` (tasks arriving over `/ws/tasks` have no `run_args`,
+  so live runs had fallen back to the 15 s poll); storage hint now says when a secure connection is missing instead of
+  blaming the browser.
+- `a437214` `feat(stacking)`: project/scan selection from OS3 (`useProjectsStore`), batch discovery from `scan.photos`
+  (`src/stacking/batchDiscovery.ts`), OS3 access in `src/stacking/os3Scan.ts`, live loop in `src/stacking/store.ts`
+  (waits for the scan task's progress, re-reads the scan, stacks new complete positions; 15 s fallback poll),
+  calibration `leading` (live) / `spread` (finished scans, OS3-equivalent indices), `beforeunload` for the whole run.
+  Demo data stays selectable in dev builds. Delete toggle stays disabled while compute is the mock.
+- Tested 2026-10-15 against `http://openscan.local`: `testscan2` (10 pos.) and `testscan3` (100 pos., 4 focus steps):
+  every position picked up ≤ 0.3 s after OS3's event, run done 1 s after the scan. Batch discovery and spread indices
+  checked with a scratch script against numpy (not in the repo: no test runner). ESLint clean, `npm run build` OK, no
+  `tsc` errors in our files (upstream has 22 of its own).
 
 ## Open work (in order)
 
-1. On this PC: `cd app && npm install`, then `npm run build` to confirm the fresh clone builds (needs Node 22).
-2. On the laptop: a session started in `Projects` clones this repo automatically; add the `upstream` remote (see
-   `CLAUDE.md`), then delete the old `os3-focus-stacking\client\` after checking it has nothing unpushed.
-3. Manual folder-dialog test in Chrome/Edge (left over from Step 3).
-4. Step 3a (see `../os3-focus-stacking/ROADMAP.md`).
+1. Run file `stacking_run_scanXX.json` + resume (spec §5.4).
+2. Two-stage deletion (§5.3), disabled while the mock backend is active.
+3. Manual folder-dialog test in Chrome/Edge at `http://localhost:9000/stacking` (set host `openscan.local` in Settings
+   first; settings are per origin).
+4. Calibration pre-scan start (decision pending).
+5. Remove the dev-only demo data before the upstream PR? (decide then)
+
+## How to run against the scanner
+
+`npm run dev` in `app/` (or the `client-dev` entry in `%USERPROFILE%\Projects\.claude\launch.json`), open
+`http://localhost:9000`, Settings → host `openscan.local`, developer mode off. Quasar also opens the network URL
+(`http://192.168.x.x:9000`) – that one is not a secure context, so no folder dialog there.
 
 ## Known problems
 
-- `npm install`/`build` not run since the move – unknown whether the fresh clone builds as-is.
-- Folder dialog never tested by hand.
+- Folder dialog never tested by hand yet.
 
 ## Decisions pending
 
