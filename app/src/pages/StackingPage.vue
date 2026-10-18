@@ -8,9 +8,12 @@ import StackingResultCard from 'components/stacking/StackingResultCard.vue'
 import { useProjectsStore } from 'src/stores/projects'
 import { DEMO_PROJECT, useStackingStore } from 'src/stacking/store'
 
-// Step 3a: picks a real OS3 scan and stacks it, live while it is still
-// capturing. Computing is still the mock backend (placeholder images) until
-// Step 4. See compute-interface.md for the interface and ROADMAP.md for the plan.
+// Picks a real OS3 scan (or a local folder of its photos) and stacks it, live
+// while it is still capturing, with OS3's algorithm in the browser (Pyodide).
+// See compute-interface.md for the interface and ROADMAP.md for the plan.
+
+/** Placeholder results instead of real stacking: offered in dev builds only. */
+const showBackendSwitch = import.meta.env.DEV
 
 const store = useStackingStore()
 const projectsStore = useProjectsStore()
@@ -43,6 +46,16 @@ async function chooseSourceFolder() {
     sourceFolderInput.value?.click()
   }
 }
+
+const deletionLockReason = computed(() => {
+  if (store.effectiveBackend === 'mock') {
+    return 'Stays off while results are simulated — originals are never deleted for a placeholder.'
+  }
+  if (store.storageTarget.kind !== 'directory-handle') {
+    return 'Needs a Target folder: only results saved there can be checked before deleting.'
+  }
+  return 'Not available yet: deleting originals is still being tested on a scanner.'
+})
 
 // Deleting originals can't be undone: switching it on needs an explicit confirmation.
 const confirmDeleteOpen = ref(false)
@@ -156,6 +169,9 @@ const progressFraction = computed(() => {
 const statusText = computed(() => {
   switch (store.status) {
     case 'idle': return 'Not started'
+    case 'preparing': return store.effectiveBackend === 'mock'
+      ? 'Starting…'
+      : 'Loading the stacking engine (Python in the browser) — a few seconds…'
     case 'calibrating': return 'Calibrating…'
     case 'stacking': return `Stacking position ${store.currentPosition ?? '?'}…`
     case 'waiting': return store.calibration
@@ -183,9 +199,9 @@ function downloadResult(position: number) {
 <template>
   <BasePage class="stacking-page" content-class="stacking-page__content">
     <div class="q-gutter-md">
-      <q-banner class="bg-blue-1 text-blue-10" rounded>
-        Preview: scans are read from the scanner for real, but stacking is
-        still simulated — every result is a placeholder image.
+      <q-banner v-if="store.effectiveBackend === 'mock'" class="bg-blue-1 text-blue-10" rounded>
+        Simulated stacking: every result is a placeholder image
+        {{ store.isDemo ? '(demo data has no real photos)' : '(switched on below, dev builds only)' }}.
       </q-banner>
 
       <q-banner
@@ -370,8 +386,7 @@ function downloadResult(position: number) {
             @update:model-value="onDeleteToggle"
           />
           <div v-if="!store.deletionAvailable" class="text-caption text-grey-7">
-            Stays off while results are simulated — originals are never
-            deleted for a placeholder.
+            {{ deletionLockReason }}
           </div>
           <div v-else-if="store.deleteOriginals" class="text-caption text-negative">
             On: each position's original photos are deleted from the scanner
@@ -447,6 +462,14 @@ function downloadResult(position: number) {
             @click="store.abortRun()"
           />
           <div class="col text-body2">{{ statusText }}</div>
+          <q-toggle
+            v-if="showBackendSwitch && !store.isDemo"
+            dense
+            :model-value="store.backendKind === 'mock'"
+            :disable="store.isRunning"
+            label="Simulate (dev)"
+            @update:model-value="(on: boolean) => store.setBackendKind(on ? 'mock' : 'pyodide')"
+          />
         </q-card-section>
         <q-linear-progress
           v-if="store.isRunning && store.status !== 'waiting'"

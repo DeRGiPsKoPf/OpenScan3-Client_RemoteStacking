@@ -1,8 +1,10 @@
 /**
  * Orchestrator state for the Stacking tab: picks a real OS3 project/scan,
  * discovers its complete focus brackets (compute-interface.md §4.1), and
- * drives a ComputeBackend (the mock one, until Step 4) through calibrate()
- * then stackBatch() per position.
+ * drives a ComputeBackend through calibrate() then stackBatch() per
+ * position: Pyodide (Step 4, OS3's algorithm via the Python reference code in
+ * a worker) for real photos, the mock for the demo data and, in dev builds,
+ * on request.
  *
  * Live mode (Step 3a): while the scan is still capturing, the run doesn't
  * end when it runs out of work — it waits for the scan task's next progress
@@ -17,9 +19,9 @@
  *
  * Two-stage deletion (§5.3), optional: once a position's result is verified
  * in the Target folder (stage 1), its originals are deleted on the Pi
- * (stage 2) — see deleteVerifiedOriginals(). It stays locked while the mock
- * backend is the only one: its results are placeholders, and deleting real
- * photos for a placeholder would lose them for nothing.
+ * (stage 2) — see deleteVerifiedOriginals(). Never with the mock backend (its
+ * results are placeholders), and locked for now until it has been tried
+ * against a real scanner (DELETION_ENABLED).
  */
 
 // Browser globals missing from eslint.config.mjs's hand-maintained allowlist;
@@ -39,6 +41,7 @@ import { watch } from 'vue'
 import type { Scan } from 'src/generated/api'
 import { useTaskStore } from 'src/stores/tasks'
 import { MockComputeBackend } from './compute/mock'
+import { PyodideComputeBackend } from './compute/pyodide/backend'
 import { createMockBatches, MOCK_PROJECT_NAME, MOCK_SCAN_INDEX } from './mockBatches'
 import {
   discoverBatches,
@@ -90,7 +93,19 @@ import type {
   StorageTarget,
 } from './compute/types'
 
-export type RunStatus = 'idle' | 'calibrating' | 'stacking' | 'waiting' | 'done' | 'error' | 'aborted'
+export type RunStatus =
+  | 'idle'
+  /** Loading the compute backend (Pyodide: a few seconds, longer the first time). */
+  | 'preparing'
+  | 'calibrating'
+  | 'stacking'
+  | 'waiting'
+  | 'done'
+  | 'error'
+  | 'aborted'
+
+/** Which compute path runs: OS3's algorithm in Pyodide, or placeholders (demo data, dev builds). */
+export type BackendKind = 'pyodide' | 'mock'
 
 /** OS3's own default JPEG output quality (openscan_firmware/utils/photos/stacking.py). */
 const DEFAULT_JPEG_QUALITY = 90
@@ -101,8 +116,11 @@ const CALIBRATION_BATCH_COUNT = 3
 /** Re-read the scan at least this often while live, in case a WebSocket event was missed. */
 const FALLBACK_POLL_MS = 15000
 
-/** False while the mock backend (placeholder images) is the only compute path. */
-const REAL_COMPUTE_AVAILABLE = false
+/**
+ * Two-stage deletion is built (spec §5.3) but hasn't been tried against a
+ * real scanner yet; until then the toggle stays locked.
+ */
+const DELETION_ENABLED = false
 
 /** Pseudo project for the built-in demo data; offered in dev builds only. */
 export const DEMO_PROJECT = MOCK_PROJECT_NAME
@@ -206,6 +224,8 @@ interface StackingState {
   rememberedSourceHandle: FileSystemDirectoryHandle | null
   /** A hint for the user that isn't an error, e.g. "click once more". */
   notice: string | null
+  /** Chosen compute path; the demo data always uses the mock (see `effectiveBackend`). */
+  backendKind: BackendKind
 }
 
 /**
@@ -251,6 +271,7 @@ export const useStackingStore = defineStore('stacking', {
     localSourceLoading: false,
     rememberedSourceHandle: null,
     notice: null,
+    backendKind: 'pyodide',
   }),
 
   getters: {
@@ -259,7 +280,11 @@ export const useStackingStore = defineStore('stacking', {
       [...new Set([...state.batches.map((b) => b.position), ...Object.keys(state.results).map(Number)])]
         .sort((a, b) => a - b),
     isRunning: (state) =>
-      state.status === 'calibrating' || state.status === 'stacking' || state.status === 'waiting',
+      state.status === 'preparing' || state.status === 'calibrating' || state.status === 'stacking' ||
+      state.status === 'waiting',
+    /** The demo data has no photos, so it always gets placeholders. */
+    effectiveBackend: (state): BackendKind =>
+      state.sourceKind === 'scanner' && state.selectedProject === DEMO_PROJECT ? 'mock' : state.backendKind,
     isDemo: (state) => state.sourceKind === 'scanner' && state.selectedProject === DEMO_PROJECT,
     isLocal: (state) => state.sourceKind === 'local',
     hasSelection: (state) =>
@@ -280,12 +305,13 @@ export const useStackingStore = defineStore('stacking', {
     /**
      * Deleting originals on the Pi (spec §5.3): never while results are
      * placeholders (mock backend), never without a verifiable Target, never
-     * for a local Source or the demo data (neither is on the Pi). Always
-     * false until a real compute backend exists.
+     * for a local Source or the demo data (neither is on the Pi). Locked
+     * altogether until tried on a scanner (DELETION_ENABLED).
      */
-    deletionAvailable: (state) =>
-      REAL_COMPUTE_AVAILABLE && state.sourceKind === 'scanner' && state.selectedProject !== DEMO_PROJECT &&
-      state.storageTarget.kind === 'directory-handle',
+    deletionAvailable(): boolean {
+      return DELETION_ENABLED && this.effectiveBackend !== 'mock' && this.sourceKind === 'scanner' &&
+        this.storageTarget.kind === 'directory-handle'
+    },
     /** What the deletion step must check: the toggle only counts while deletion is available. */
     willDeleteOriginals(): boolean {
       return this.deleteOriginals && this.deletionAvailable
@@ -485,6 +511,19 @@ export const useStackingStore = defineStore('stacking', {
       })
     },
 
+    /**
+     * Dev builds only (the page offers it there): placeholders instead of
+     * real stacking. Drops this tab's earlier results, so a calibration from
+     * one backend is never continued with the other.
+     */
+    setBackendKind(kind: BackendKind) {
+      if (this.isRunning || kind === this.backendKind) {
+        return
+      }
+      this.reset()
+      this.backendKind = kind
+    },
+
     /** Without a folder: download every result as it's done, or keep them in this tab only. */
     setDownloadEach(enabled: boolean) {
       if (this.isRunning) {
@@ -636,13 +675,15 @@ export const useStackingStore = defineStore('stacking', {
       this.abortController = new AbortController()
       const signal = this.abortController.signal
 
-      const backend: ComputeBackend = new MockComputeBackend()
+      const backend: ComputeBackend =
+        this.effectiveBackend === 'mock' ? new MockComputeBackend() : new PyodideComputeBackend()
       // Positions in the order they were first seen complete. Live, that's
       // capture order from the moment the run started (OS3's file names
       // carry the path index, not the capture order).
       const seenOrder: number[] = []
       window.addEventListener('beforeunload', warnBeforeUnload)
       try {
+        this.status = 'preparing'
         const capabilities = await backend.init()
         if (this.isLocal && (this.batches[0]?.images.length ?? 0) < 2) {
           throw new Error('These photos have no focus brackets (one photo per position) — nothing to stack.')

@@ -15,6 +15,7 @@ export default [
       'src-cordova/**',
       'src-ssr/**',
       'src/generated/**',
+      'public/pyodide/**',
     ],
   },
 

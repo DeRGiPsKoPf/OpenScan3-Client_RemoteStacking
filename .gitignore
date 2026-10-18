@@ -111,6 +111,9 @@ dist
 .quasar
 /dist
 
+# Pyodide, numpy and OpenCV for the Stacking tab, fetched by scripts/fetch-pyodide.mjs
+/app/public/pyodide/
+
 # Cordova related directories and files
 /src-cordova/node_modules
 /src-cordova/platforms

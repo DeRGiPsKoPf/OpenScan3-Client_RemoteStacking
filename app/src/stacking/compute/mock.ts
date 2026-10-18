@@ -12,10 +12,6 @@
  * of each is exercised for real even though the "merge" itself is fake.
  */
 
-// Browser globals missing from eslint.config.mjs's hand-maintained allowlist;
-// declared here rather than touching the shared config.
-/* global FileSystemDirectoryHandle */
-
 import type {
   AffineMatrix,
   Batch,
@@ -23,14 +19,13 @@ import type {
   CalibrateRequest,
   CalibrateResult,
   ComputeBackend,
-  ComputeErrorCode,
-  Delivery,
   JobControl,
   Progress,
   StackJob,
   StackResult,
 } from './types'
 import { COMPUTE_INTERFACE_VERSION } from './types'
+import { ComputeError, deliver } from './deliver'
 
 /** Placeholder result image size (the mock never decodes real photos). */
 const MOCK_WIDTH = 640
@@ -40,18 +35,6 @@ const IDENTITY: AffineMatrix = [
   [1, 0, 0],
   [0, 1, 0],
 ]
-
-export class ComputeError extends Error {
-  readonly code: ComputeErrorCode
-  readonly retryable: boolean
-
-  constructor(code: ComputeErrorCode, message: string, retryable = false) {
-    super(message)
-    this.name = 'ComputeError'
-    this.code = code
-    this.retryable = retryable
-  }
-}
 
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -107,58 +90,6 @@ function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob>
       quality / 100,
     )
   })
-}
-
-/**
- * Writes `blob` at `relativePath` (may contain "/") under `root`, creating
- * intermediate directories as needed, then re-opens the file and compares it
- * byte for byte with `blob` — what makes a delivery 'verified' (spec §5.3).
- * Fake merging, real verification: deletion relies on this contract.
- */
-async function writeAndVerify(
-  root: FileSystemDirectoryHandle,
-  relativePath: string,
-  blob: Blob,
-): Promise<void> {
-  const parts = relativePath.split('/').filter(Boolean)
-  const fileName = parts.pop()
-  if (!fileName) {
-    throw new ComputeError('invalid-job', `Empty relativePath: ${relativePath}`)
-  }
-
-  let dir = root
-  for (const part of parts) {
-    dir = await dir.getDirectoryHandle(part, { create: true })
-  }
-
-  const fileHandle = await dir.getFileHandle(fileName, { create: true })
-  const writable = await fileHandle.createWritable()
-  await writable.write(blob)
-  await writable.close()
-
-  const written = new Uint8Array(await (await fileHandle.getFile()).arrayBuffer())
-  const expected = new Uint8Array(await blob.arrayBuffer())
-  if (written.length !== expected.length || written.some((byte, i) => byte !== expected[i])) {
-    throw new ComputeError('verify-failed', `${relativePath} reads back differently right after writing it`)
-  }
-}
-
-async function sha256Hex(blob: Blob): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function triggerDownload(blob: Blob, suggestedName: string): void {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = suggestedName
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  // Give the download a moment to start before revoking (Firefox in
-  // particular can fail the download if the URL is revoked immediately).
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
 }
 
 export class MockComputeBackend implements ComputeBackend {
@@ -217,24 +148,7 @@ export class MockComputeBackend implements ComputeBackend {
     const encodeDone = performance.now()
 
     report(control, { phase: 'write', done: 0, total: 1 })
-    let delivery: Delivery
-    let sha256: string | null = null
-    const target = job.output.target
-    if (target.kind === 'memory') {
-      delivery = { kind: 'returned', blob }
-    } else if (target.kind === 'directory-handle') {
-      report(control, { phase: 'verify', done: 0, total: 1 })
-      await writeAndVerify(target.handle, job.output.relativePath, blob)
-      // Folder targets exist only in secure contexts, so crypto.subtle does too.
-      sha256 = await sha256Hex(blob)
-      delivery = { kind: 'verified', relativePath: job.output.relativePath }
-    } else if (target.kind === 'download') {
-      const suggestedName = job.output.relativePath.split('/').pop() ?? 'stacked.jpg'
-      triggerDownload(blob, suggestedName)
-      delivery = { kind: 'unverified', relativePath: job.output.relativePath }
-    } else {
-      throw new ComputeError('unsupported', `Mock backend does not support storage target: ${target.kind}`)
-    }
+    const { delivery, sha256 } = await deliver(blob, job.output)
     const writeDone = performance.now()
     report(control, { phase: 'write', done: 1, total: 1 })
 
