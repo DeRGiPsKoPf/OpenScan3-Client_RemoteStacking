@@ -54,6 +54,10 @@ Step 3a is done except trying two-stage deletion on the scanner.
 
 ## Open work (in order)
 
+Next without a scanner (details and order in the project HANDOFF): memory/speed test with synthetic 16 MP × 12
+brackets, the `.mjs` MIME fallback, PR preparation (demo data, branch without `CLAUDE.md`/`HANDOFF.md`, rebase,
+PR text), then Step 5 (WebGPU).
+
 1. **Needs the scanner:** Pyodide on the Pi – MIME types of `.mjs`/`.wasm` from its nginx, a live run, memory at
    16 MP × 12 steps (details in the project HANDOFF).
 2. **Needs the scanner:** try deletion: set `DELETION_ENABLED = true` locally (commit only once tested), throwaway scan
