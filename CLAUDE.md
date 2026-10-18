@@ -16,6 +16,8 @@ Aimed at an upstream PR; until then this private repo `DeRGiPsKoPf/os3-stacking-
 ## Tech stack
 
 - Vue 3 + Quasar 2 (`@quasar/app-vite`), Pinia, vue-router, TypeScript, axios (upstream's stack, version 0.8.0).
+- **Pyodide 314.0.7** (exact pin) with numpy and OpenCV 4.11, bundled into `public/pyodide/v<version>/` by
+  `scripts/fetch-pyodide.mjs` on `npm install` (~26 MB, not in git).
 - API clients generated with `@hey-api/openapi-ts` from the `openapi_*.json` files in the root (`npm run api:gen`).
 - ESLint 9 + Prettier. **Node 22** (`engines`: `^22 || ^20`, not the current LTS 24), npm ≥ 10.
 - No test runner (`npm test` is a placeholder).
@@ -23,19 +25,26 @@ Aimed at an upstream PR; until then this private repo `DeRGiPsKoPf/os3-stacking-
 ## Architecture
 
 Upstream app in `app/` (Quasar layout: `src/pages`, `src/components`, `src/layouts`, `src/router`, `src/stores`).
-Our code (commit `e81ec19`, 8 files, +1008 lines):
+Our code:
 
 ```
-app/src/stacking/compute/types.ts   compute interface v1 (calibrate, stackBatch, StorageTarget, results) –
-                                     canonical TS copy; normative prose: ../os3-focus-stacking/docs/spec/
-app/src/stacking/compute/mock.ts    MockComputeBackend: identity transforms, placeholder images, writes to the
-                                     chosen storage target (memory / folder handle / download)
-app/src/stacking/mockBatches.ts     fixed mock positions (real scan discovery comes in Step 3a)
-app/src/stacking/store.ts           Pinia store: calibrate() then stackBatch() per position, progress, abort
-app/src/pages/StackingPage.vue      storage target, delete toggle (disabled), start/abort, progress, result grid
-app/src/components/stacking/StackingResultCard.vue
-app/src/router/routes.ts            + one route (/stacking)         ← only touch points in upstream code
+app/src/stacking/store.ts           orchestrator (Pinia): scan/local Source, live loop, calibrate → stackBatch per
+                                     position, run file + resume, two-stage deletion (locked), backend choice
+app/src/stacking/os3Scan.ts         all OS3 API access (scan, photo URLs, task matching, deleting originals)
+app/src/stacking/batchDiscovery.ts  batches from OS3 photo names (spec §4.1)
+app/src/stacking/storage.ts         folder access, hashing, remembered handles, per-scan run notes
+app/src/stacking/runFile.ts         stacking_run_scanXX.json + calibration record (spec §5.4)
+app/src/stacking/mockBatches.ts     demo data (dev builds), always stacked by the mock
+app/src/stacking/compute/types.ts   compute interface v1 – canonical TS copy; prose: ../os3-focus-stacking/docs/spec/
+app/src/stacking/compute/deliver.ts write + re-read + compare / download / memory, shared by all backends
+app/src/stacking/compute/mock.ts    placeholder images (demo data, "Simulate (dev)")
+app/src/stacking/compute/pyodide/   backend.ts (page side) · worker.ts (Web Worker: browser JPEG codec + Pyodide)
+                                     · protocol.ts · bridge.py (pixels in, results out) · os3stack/ (SYNCED COPY)
+app/scripts/fetch-pyodide.mjs       puts Pyodide + numpy + OpenCV into public/pyodide/ (postinstall)
+app/src/pages/StackingPage.vue, app/src/components/stacking/StackingResultCard.vue
+app/src/router/routes.ts            + one route (/stacking)         ← touch points in upstream code
 app/src/layouts/MainLayout.vue      + one nav entry
+app/package.json, .gitignore, app/eslint.config.mjs   pyodide dependency + postinstall; ignore public/pyodide/
 ```
 
 ## Conventions
@@ -44,7 +53,7 @@ app/src/layouts/MainLayout.vue      + one nav entry
 - Upstream code style (ESLint + Prettier config of the repo). Our code only in the paths above; touch points in
   upstream code stay at one route and one nav entry.
 - Browser globals missing from upstream's hand-maintained ESLint allowlist: declare per file with `/* global … */`,
-  never edit `eslint.config.mjs`.
+  never add them to `eslint.config.mjs` (its only change of ours: ignoring `public/pyodide/**`).
 - **Commits:** upstream's conventional style, `feat(stacking): …` / `fix(stacking): …` / `docs: …`, body explaining why.
   Author only `DeRGiPsKoPf <91803747+DeRGiPsKoPf@users.noreply.github.com>`. Commits made by Claude end with
   `Co-Authored-By`.
@@ -78,6 +87,10 @@ git remote set-url --push upstream no-push-to-upstream
 | Separate repo next to `os3-focus-stacking` | the client is its own git history (upstream clone) | nested `client/` folder inside os3-focus-stacking (until 2026-10-14) |
 | Private backup repo, public fork only for the PR | keep work-in-progress private | public fork from the start |
 | Mock compute backend first | build/test UI, progress and storage paths before real compute exists | waiting for Step 4/5 |
+| Worker decodes/encodes JPEG with the browser, Python only computes | Chromium = libjpeg-turbo pixel for pixel; Pyodide's OpenCV isn't | `cv2.imread` in Pyodide |
+| Python pulls each photo when it needs it (`os3bridge.pixels`, sync) | only one batch decoded at a time | handing Python a whole batch |
+| Abort terminates the worker | Python can't be interrupted without cross-origin isolation | interrupt buffer (needs COOP/COEP) |
+| Pyodide bundled, served by the Pi | works offline | CDN |
 
 - Upstream already has `tsc` errors of its own and doesn't type-check `.vue` files in its build – check only that
   none come from our files.
@@ -85,9 +98,17 @@ git remote set-url --push upstream no-push-to-upstream
   driven by automation – test by hand.
 - Outside developer mode the client builds its API URL without the port (`app/src/stores/apiConfig.ts`) – relevant
   for the planned helper (Step 6).
+- Jobs from the store are Vue proxies, which can't be posted to a worker: `pyodide/backend.ts` copies everything into
+  plain objects first.
+- `public/pyodide/` missing (fresh clone, `npm install --ignore-scripts`)? Run `node scripts/fetch-pyodide.mjs`.
+- Not yet checked on the Pi: whether its nginx serves `.mjs` as JavaScript and `.wasm` as `application/wasm`.
 
 ## Do not touch / handle with care
 
-- **Upstream code** beyond the one route and one nav entry; `eslint.config.mjs`; the generated API clients.
+- **Upstream code** beyond the one route and one nav entry; the generated API clients. `eslint.config.mjs`: only the
+  one `public/pyodide/**` ignore entry (missing globals still go into `/* global */` comments).
+- **`app/src/stacking/compute/pyodide/os3stack/`** is a verbatim copy of `../os3-focus-stacking/python/src/os3stack`:
+  never edit it here; change the reference and run its `tools/sync_client_python.py`.
+- **Pyodide version** (`package.json`) only together with the reference's OpenCV pin in `../os3-focus-stacking`.
 - **`app/src/stacking/compute/types.ts`** must stay in sync with `../os3-focus-stacking/docs/spec/compute-interface.md`.
 - **Never push to `upstream`** (its push URL is disabled on purpose). The repo stays private until the PR.

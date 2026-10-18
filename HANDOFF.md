@@ -1,16 +1,28 @@
 # Handoff – current state of work
 
-**Updated:** 2026-10-19 · branch `feature/stacking-tab`, in sync with `origin` · base: upstream
+**Updated:** 2026-10-19 (end of session) · branch `feature/stacking-tab`, in sync with `origin` · base: upstream
 `develop` `d4da05e` (release 0.8.0), upstream unchanged (checked 2026-10-18)
 
 Project-level state (steps, decisions): `../os3-focus-stacking/HANDOFF.md`.
 
 ## Current goal
 
-**Step 3a – live stacking hookup:** done except a test of two-stage deletion (spec §5.3) on the scanner. Compute is
-still the mock backend (placeholder images) until Step 4.
+**Step 4 – real stacking in the browser (Pyodide):** built, tested with local photos; the scanner tests are next.
+Step 3a is done except trying two-stage deletion on the scanner.
 
 ## Last state
+
+- `4891dd8` `feat(stacking)`: **Pyodide backend** – `compute/pyodide/`: `backend.ts` (page side; copies jobs into plain
+  objects, abort = terminate the worker), `worker.ts` (browser `createImageBitmap` decode → `bridge.py` → os3stack →
+  RGBA → `OffscreenCanvas.convertToBlob` encode), `protocol.ts`, `bridge.py`, `os3stack/` (synced copy). Delivery
+  (write/re-read/compare) moved from `mock.ts` to `compute/deliver.ts`. Store: `backendKind` (`pyodide` default,
+  demo data always mock, "Simulate (dev)" switch in dev builds), status `preparing` while Python loads,
+  `REAL_COMPUTE_AVAILABLE` replaced by `DELETION_ENABLED = false` (deletion still locked until tried on the scanner).
+  Bundling: `pyodide@314.0.7` (exact), `scripts/fetch-pyodide.mjs` on `postinstall` → `public/pyodide/v314.0.7/`
+  (git-ignored), `eslint.config.mjs` ignores `public/pyodide/**` (only change there, decided 2026-10-19).
+  Tested 2026-10-19 in the dev server and the production build with three real brackets as local Source and the origin
+  private file system as Target: matches the Python reference (numbers in the project HANDOFF), abort within 8 ms,
+  `eslint .` clean, build OK (client 28 MB, worker 36 KB).
 
 - 2026-10-19: **calibration pre-scan deferred** (why: `../os3-focus-stacking/ROADMAP.md`, "Open decisions"). The tab
   keeps `leading` calibration only; no code change. The `calibration-scan` policy stays in `compute/types.ts` as a
@@ -21,7 +33,7 @@ still the mock backend (placeholder images) until Step 4.
   with a hash matching the run file, the calibration record was written and read back (`writeJsonVerified`), and a
   fresh `fetchScan` shows no OS3 stacking task pending. Failures go to `deletionNotice`, the run continues. Run file
   entries get `originalsDeletedAt`; resume reports such results as lost when their file is gone (`lostPositions`).
-  Mock's `verified` is now a real byte compare with SHA-256. Deletion stays locked (`REAL_COMPUTE_AVAILABLE`), and is
+  Mock's `verified` is now a real byte compare with SHA-256. Deletion stays locked (now `DELETION_ENABLED`), and is
   never offered for the demo data. Tested 2026-10-18 in the dev server with demo data and the origin private file
   system as Target (hashes, verified calibration, resume with lost/changed/deleted entries); ESLint clean, build OK.
   **Not tested:** a real delete against the scanner (not reachable from the laptop).
@@ -29,7 +41,7 @@ still the mock backend (placeholder images) until Step 4.
   IndexedDB; plain `webkitdirectory` input as fallback), stack size inferred from the files; cards renamed "Source" /
   "Target"; per-scan run notes in localStorage (`storage.ts`, `os3-stacking.runNotes`) → one-click continue banner
   after a closed tab and a "last run …" notice when a scan is selected again; delete toggle behind a red confirmation
-  dialog, hidden for a local Source, locked while `REAL_COMPUTE_AVAILABLE` (`store.ts`) is false.
+  dialog, hidden for a local Source, locked (then `REAL_COMPUTE_AVAILABLE`, now `DELETION_ENABLED` in `store.ts`).
 - `e2f8aac` `feat(stacking)`: run file `stacking_run_scanXX.json` + calibration record in the Target folder
   (`runFile.ts`), resume on Start, Target folder remembered in IndexedDB; Continue / Start over after abort; download
   toggle and Brave hint when no folder API.
@@ -42,9 +54,10 @@ still the mock backend (placeholder images) until Step 4.
 
 ## Open work (in order)
 
-1. Step 4 (Pyodide backend), see the project HANDOFF.
-2. **Needs the scanner:** try deletion: set `REAL_COMPUTE_AVAILABLE = true` locally (never commit it), throwaway scan only;
-   check live and finished scans, the "on hold" notice with OS3's auto-stacking scheduled, and that `scan.photos`
+1. **Needs the scanner:** Pyodide on the Pi – MIME types of `.mjs`/`.wasm` from its nginx, a live run, memory at
+   16 MP × 12 steps (details in the project HANDOFF).
+2. **Needs the scanner:** try deletion: set `DELETION_ENABLED = true` locally (commit only once tested), throwaway scan
+   only; check live and finished scans, the "on hold" notice with OS3's auto-stacking scheduled, and that `scan.photos`
    stays consistent when deleting while OS3 still captures.
 3. Not tested yet with real folders: local Source via the folder dialog in Brave, and the "click once more" path when
    both Source and Target need permission after a reload.
@@ -65,7 +78,7 @@ URL (`http://192.168.x.x:9000`) – not a secure context, so no folder dialog th
 - "Start over" after originals were deleted: their results stay in the folder but drop out of the new run file
   (nothing left to re-stack them from). Same when the run file is from another backend. Not handled yet.
 - Non-live scans delete all originals in one sweep at the end of the pass, not per position.
-
+- Aborting while Python is still loading (status `preparing`) only takes effect once loading is done (a few seconds).
 ## Decisions pending
 
 | Question | Options | Status |
