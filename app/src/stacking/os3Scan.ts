@@ -1,7 +1,8 @@
 /**
- * The Stacking tab's read access to OS3: scans, their photo lists and the
- * scan task that captures them. Kept in one place so the orchestrator never
- * builds API paths itself and the touch points with OS3's API stay visible.
+ * The Stacking tab's access to OS3: scans, their photo lists and the scan
+ * task that captures them — and its one write, deleting originals (spec
+ * §5.3). Kept in one place so the orchestrator never builds API paths itself
+ * and the touch points with OS3's API stay visible.
  */
 
 import type { Scan, Task, TaskStatus } from 'src/generated/api'
@@ -36,6 +37,26 @@ export async function fetchScan(projectName: string, scanIndex: number): Promise
   })
   const payload = (response as { data?: unknown }).data ?? response
   return payload as Scan
+}
+
+/**
+ * Deletes original photos of one scan on the Pi, for good. Only the
+ * orchestrator's two-stage deletion may call this (spec §5.3). OS3 removes
+ * the files, their metadata and their entries in the scan's photo list; its
+ * scan task resumes by step count, not by the photos present, so deleting
+ * doesn't make a paused scan capture a position again.
+ */
+export async function deleteScanPhotos(
+  projectName: string,
+  scanIndex: number,
+  photoPaths: readonly string[],
+): Promise<void> {
+  await getApiSdk().deletePhotos({
+    client: apiClient,
+    path: { project_name: projectName, scan_index: scanIndex },
+    query: { photo_filenames: [...photoPaths] },
+    throwOnError: true,
+  })
 }
 
 /** URL of one original photo as raw file (spec §4.1). */

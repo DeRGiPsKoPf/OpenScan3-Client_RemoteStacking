@@ -15,10 +15,11 @@
  * a run file (runFile.ts) are kept next to the results, so Start picks up
  * where an earlier run stopped, even after the tab was closed.
  *
- * Still to come in Step 3a: two-stage deletion (§5.3). Deletion stays
- * disabled while the mock backend is the only one: its results are
- * placeholders, and "verifying" originals against a placeholder would delete
- * real photos for nothing.
+ * Two-stage deletion (§5.3), optional: once a position's result is verified
+ * in the Target folder (stage 1), its originals are deleted on the Pi
+ * (stage 2) — see deleteVerifiedOriginals(). It stays locked while the mock
+ * backend is the only one: its results are placeholders, and deleting real
+ * photos for a placeholder would lose them for nothing.
  */
 
 // Browser globals missing from eslint.config.mjs's hand-maintained allowlist;
@@ -58,7 +59,7 @@ import {
   resultPath,
   runNoteKey,
   saveRunNote,
-  writeJson,
+  writeJsonVerified,
   type RunNote,
   type RunNoteState,
 } from './storage'
@@ -71,6 +72,7 @@ import {
   type StackingRunFile,
 } from './runFile'
 import {
+  deleteScanPhotos,
   fetchScan,
   findScanTask,
   hasPendingOs3Stacking,
@@ -182,6 +184,14 @@ interface StackingState {
   resumedCount: number
   /** Results whose file was missing or changed at the last start, so they're stacked again. */
   invalidatedCount: number
+  /** Like invalidatedCount, but their originals were deleted already: these results are lost. */
+  lostPositions: number[]
+  /** The calibration record is on disk and read back unchanged (a condition for deleting, §5.3). */
+  calibrationVerified: boolean
+  /** Positions whose originals were deleted on the Pi (this run or, per the run file, earlier). */
+  deletedPositions: number[]
+  /** Why deleting originals is on hold or failed; the run itself goes on. */
+  deletionNotice: string | null
   /** Per scan: how its last folder-backed run went (see storage.ts). */
   runNotes: Record<string, RunNote>
   /** Where the photos come from: the scanner's API, or a folder on this computer. */
@@ -222,13 +232,17 @@ export const useStackingStore = defineStore('stacking', {
     error: null,
     storageTarget: { kind: 'memory' },
     storageFolderName: null,
-    // Two-stage deletion (compute-interface.md §5.3) stays off and disabled
-    // until a real compute backend exists (see the module comment).
+    // Two-stage deletion (compute-interface.md §5.3): off by default, and
+    // locked until a real compute backend exists (see the module comment).
     deleteOriginals: false,
     abortController: null,
     runFile: null,
     resumedCount: 0,
     invalidatedCount: 0,
+    lostPositions: [],
+    calibrationVerified: false,
+    deletedPositions: [],
+    deletionNotice: null,
     runNotes: {},
     sourceKind: 'scanner',
     localSourceName: null,
@@ -240,7 +254,10 @@ export const useStackingStore = defineStore('stacking', {
   }),
 
   getters: {
-    positions: (state) => state.batches.map((b) => b.position),
+    /** Every position with photos or a result; deleted originals leave only the result. */
+    positions: (state) =>
+      [...new Set([...state.batches.map((b) => b.position), ...Object.keys(state.results).map(Number)])]
+        .sort((a, b) => a - b),
     isRunning: (state) =>
       state.status === 'calibrating' || state.status === 'stacking' || state.status === 'waiting',
     isDemo: (state) => state.sourceKind === 'scanner' && state.selectedProject === DEMO_PROJECT,
@@ -263,11 +280,12 @@ export const useStackingStore = defineStore('stacking', {
     /**
      * Deleting originals on the Pi (spec §5.3): never while results are
      * placeholders (mock backend), never without a verifiable Target, never
-     * for a local Source (its files aren't on the Pi). Always false until a
-     * real compute backend exists.
+     * for a local Source or the demo data (neither is on the Pi). Always
+     * false until a real compute backend exists.
      */
     deletionAvailable: (state) =>
-      REAL_COMPUTE_AVAILABLE && state.sourceKind === 'scanner' && state.storageTarget.kind === 'directory-handle',
+      REAL_COMPUTE_AVAILABLE && state.sourceKind === 'scanner' && state.selectedProject !== DEMO_PROJECT &&
+      state.storageTarget.kind === 'directory-handle',
     /** What the deletion step must check: the toggle only counts while deletion is available. */
     willDeleteOriginals(): boolean {
       return this.deleteOriginals && this.deletionAvailable
@@ -670,6 +688,7 @@ export const useStackingStore = defineStore('stacking', {
                 await this.stackOne(backend, batch, signal)
               }
             }
+            await this.deleteVerifiedOriginals(signal)
           }
 
           if (!this.live || signal.aborted) {
@@ -769,7 +788,8 @@ export const useStackingStore = defineStore('stacking', {
           policy,
           chosen.map((b) => b.position),
         )
-        await writeJson(root, calibrationPath(this.runProject, this.runScanIndex), record)
+        await writeJsonVerified(root, calibrationPath(this.runProject, this.runScanIndex), record)
+        this.calibrationVerified = true
         this.runFile = {
           formatVersion: 1,
           project: this.runProject,
@@ -799,13 +819,24 @@ export const useStackingStore = defineStore('stacking', {
       }
       this.calibration = fromCalibrationRecord(state.record)
       this.calibrationPolicy = state.record.policy
+      // Just read back from disk, so it counts as verified for deleting.
+      this.calibrationVerified = true
       const positions: StackingRunFile['positions'] = {}
       for (const [position, result] of state.done) {
         this.results[position] = result
+        const entry = state.runFile!.positions[String(position)]!
+        positions[String(position)] = entry
+        if (entry.originalsDeletedAt) {
+          this.deletedPositions.push(position)
+        }
+      }
+      // Kept in the run file so the loss is reported again on the next start.
+      for (const position of state.lost) {
         positions[String(position)] = state.runFile!.positions[String(position)]!
       }
       this.resumedCount = state.done.size
       this.invalidatedCount = state.invalid.length
+      this.lostPositions = state.lost
       this.runFile = {
         formatVersion: 1,
         project: this.runProject,
@@ -843,6 +874,9 @@ export const useStackingStore = defineStore('stacking', {
         // file after every position so a crash loses at most the one in progress.
         const root = this.storageTarget.handle
         const entry = await entryFor(root, relativePath)
+        if (entry.byteLength !== result.byteLength || (result.sha256 !== null && entry.sha256 !== result.sha256)) {
+          throw new Error(`The saved result of position ${batch.position} differs from what was computed.`)
+        }
         this.runFile = {
           ...this.runFile,
           positions: { ...this.runFile.positions, [String(batch.position)]: entry },
@@ -859,6 +893,73 @@ export const useStackingStore = defineStore('stacking', {
       }
     },
 
+    /**
+     * Stage 2 of the two-stage deletion (spec §5.3): deletes the originals of
+     * every position whose result is verified in the Target folder — written,
+     * re-read, and recorded with its hash in the run file — once the
+     * calibration record is verified too and no OS3 focus stacking task for
+     * this scan still needs the photos. Runs after every stacking pass, so
+     * live, a position's photos go right after its result is saved. Never
+     * stops the run: a refusal or failure is shown and retried next pass.
+     */
+    async deleteVerifiedOriginals(signal: AbortSignal) {
+      const target = this.storageTarget
+      const runFile = this.runFile
+      if (!this.willDeleteOriginals || signal.aborted || !this.calibrationVerified ||
+        target.kind !== 'directory-handle' || !runFile) {
+        return
+      }
+      // Only positions whose photos are still listed: batches of deleted
+      // originals are gone from discovery (and from `batches`, below).
+      const deletable = this.batches.filter((batch) => {
+        const result = this.results[batch.position]
+        const entry = runFile.positions[String(batch.position)]
+        return result?.delivery.kind === 'verified' && result.sha256 !== null &&
+          entry !== undefined && entry.sha256 === result.sha256 && entry.byteLength === result.byteLength
+      })
+      if (deletable.length === 0) {
+        return
+      }
+      const projectName = this.selectedProject!
+      const scanIndex = this.selectedScanIndex!
+      // What was being done when something failed, for the notice.
+      let doing = 'check the scan before deleting originals'
+      try {
+        // A fresh look, not the last poll: the Scan page may have scheduled
+        // OS3's own stacking (`depends_on`) since, and that needs the originals.
+        const scan = await fetchScan(projectName, scanIndex)
+        this.scan = scan
+        if (hasPendingOs3Stacking(scan)) {
+          this.deletionNotice =
+            "Deleting originals is on hold: the scanner's own focus stacking for this scan still needs them."
+          return
+        }
+        this.deletionNotice = null
+        for (const batch of deletable) {
+          if (signal.aborted) {
+            return
+          }
+          doing = `delete the originals of position ${batch.position}`
+          await deleteScanPhotos(projectName, scanIndex, batch.images.map((image) => image.photoPath))
+          const key = String(batch.position)
+          const deletedAt = new Date().toISOString()
+          this.runFile = {
+            ...this.runFile!,
+            positions: { ...this.runFile!.positions, [key]: { ...this.runFile!.positions[key]!, originalsDeletedAt: deletedAt } },
+            updatedAt: deletedAt,
+          }
+          this.deletedPositions.push(batch.position)
+          this.batches = this.batches.filter((b) => b.position !== batch.position)
+          doing = `record in the run file that position ${batch.position}'s originals are deleted`
+          await writeRunFile(target.handle, this.runFile)
+        }
+      } catch (error) {
+        this.deletionNotice = `Could not ${doing} (tried again after the next position): ` +
+          (error instanceof Error ? error.message : String(error))
+        console.error('Deleting originals failed.', error)
+      }
+    },
+
     abortRun() {
       this.abortController?.abort()
     },
@@ -870,9 +971,13 @@ export const useStackingStore = defineStore('stacking', {
       }
       this.calibration = null
       this.calibrationPolicy = null
+      this.calibrationVerified = false
       this.runFile = null
       this.resumedCount = 0
       this.invalidatedCount = 0
+      this.lostPositions = []
+      this.deletedPositions = []
+      this.deletionNotice = null
       this.results = {}
       this.resultUrls = {}
       this.status = 'idle'

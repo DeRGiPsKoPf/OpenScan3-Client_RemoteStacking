@@ -7,6 +7,8 @@ const props = defineProps<{
   result?: StackResult
   previewUrl?: string
   isCurrent: boolean
+  /** The position's original photos were deleted on the Pi after its result was verified. */
+  originalsDeleted?: boolean
 }>()
 
 const emit = defineEmits<{ download: [position: number] }>()
@@ -16,7 +18,7 @@ const statusLabel = computed(() => {
     return props.result.delivery.kind === 'returned'
       ? 'Done (not saved to disk)'
       : props.result.delivery.kind === 'verified'
-        ? 'Saved'
+        ? (props.originalsDeleted ? 'Saved · originals deleted' : 'Saved')
         : 'Downloaded'
   }
   return props.isCurrent ? 'Working…' : 'Pending'

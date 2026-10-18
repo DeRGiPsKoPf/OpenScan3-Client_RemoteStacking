@@ -464,7 +464,10 @@ function downloadResult(position: number) {
           <div class="text-caption text-grey-8">{{ previousRunText }}</div>
           <div v-if="otherFolderText" class="text-caption text-orange-9">{{ otherFolderText }}</div>
         </q-card-section>
-        <q-card-section v-if="store.resumedCount || store.invalidatedCount" class="q-pt-none">
+        <q-card-section
+          v-if="store.resumedCount || store.invalidatedCount || store.lostPositions.length"
+          class="q-pt-none"
+        >
           <div class="text-caption text-grey-8">
             Continued an earlier run from the folder: {{ store.resumedCount }}
             positions already done.
@@ -473,6 +476,21 @@ function downloadResult(position: number) {
               missing or changed and {{ store.invalidatedCount === 1 ? 'is' : 'are' }} stacked again.
             </span>
           </div>
+          <div v-if="store.lostPositions.length" class="text-caption text-negative">
+            The saved {{ store.lostPositions.length === 1 ? 'result' : 'results' }} of
+            {{ store.lostPositions.length === 1 ? 'position' : 'positions' }}
+            {{ store.lostPositions.join(', ') }} went missing or changed after
+            {{ store.lostPositions.length === 1 ? 'its' : 'their' }} originals were
+            deleted from the scanner — {{ store.lostPositions.length === 1 ? 'it' : 'they' }}
+            can't be stacked again.
+          </div>
+        </q-card-section>
+        <q-card-section v-if="store.deletedPositions.length || store.deletionNotice" class="q-pt-none">
+          <div v-if="store.deletedPositions.length" class="text-caption text-grey-8">
+            Originals deleted from the scanner for {{ store.deletedPositions.length }}
+            {{ store.deletedPositions.length === 1 ? 'position' : 'positions' }}.
+          </div>
+          <div v-if="store.deletionNotice" class="text-caption text-orange-9">{{ store.deletionNotice }}</div>
         </q-card-section>
       </q-card>
 
@@ -489,6 +507,7 @@ function downloadResult(position: number) {
               :result="store.results[position]"
               :preview-url="store.resultUrls[position]"
               :is-current="store.currentPosition === position"
+              :originals-deleted="store.deletedPositions.includes(position)"
               @download="downloadResult"
             />
           </div>

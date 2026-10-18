@@ -100,6 +100,24 @@ export function writeJson(root: FileSystemDirectoryHandle, relativePath: string,
   return writeFile(root, relativePath, `${JSON.stringify(value, null, 2)}\n`)
 }
 
+/**
+ * writeJson(), then a fresh read through the handle that must give back the
+ * identical text — stage 1 of the two-stage deletion for files the
+ * orchestrator writes itself (spec §5.3). Throws if it doesn't.
+ */
+export async function writeJsonVerified(
+  root: FileSystemDirectoryHandle,
+  relativePath: string,
+  value: unknown,
+): Promise<void> {
+  const text = `${JSON.stringify(value, null, 2)}\n`
+  await writeFile(root, relativePath, text)
+  const file = await readFile(root, relativePath)
+  if (!file || (await file.text()) !== text) {
+    throw new Error(`${relativePath} reads back differently right after writing it.`)
+  }
+}
+
 /** Lower-case hex SHA-256 of `blob` (needs a secure context, like the folder dialog itself). */
 export async function sha256Hex(blob: Blob): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())

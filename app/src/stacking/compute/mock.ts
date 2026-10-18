@@ -6,8 +6,8 @@
  *
  * calibrate() returns identity transforms after a short simulated delay.
  * stackBatch() draws a labelled placeholder image and, depending on the
- * job's storage target, either returns it in memory, writes it through a
- * real FileSystemDirectoryHandle, or triggers a browser download — the same
+ * job's storage target, either returns it in memory, writes and verifies it
+ * through a real FileSystemDirectoryHandle, or triggers a browser download — the same
  * three paths a real backend goes through, so the orchestrator's handling
  * of each is exercised for real even though the "merge" itself is fake.
  */
@@ -109,13 +109,17 @@ function canvasToBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob>
   })
 }
 
-/** Writes `blob` at `relativePath` (may contain "/") under `root`, creating
- * intermediate directories as needed, and returns the written byte length. */
-async function writeToDirectoryHandle(
+/**
+ * Writes `blob` at `relativePath` (may contain "/") under `root`, creating
+ * intermediate directories as needed, then re-opens the file and compares it
+ * byte for byte with `blob` — what makes a delivery 'verified' (spec §5.3).
+ * Fake merging, real verification: deletion relies on this contract.
+ */
+async function writeAndVerify(
   root: FileSystemDirectoryHandle,
   relativePath: string,
   blob: Blob,
-): Promise<number> {
+): Promise<void> {
   const parts = relativePath.split('/').filter(Boolean)
   const fileName = parts.pop()
   if (!fileName) {
@@ -132,8 +136,16 @@ async function writeToDirectoryHandle(
   await writable.write(blob)
   await writable.close()
 
-  const file = await fileHandle.getFile()
-  return file.size
+  const written = new Uint8Array(await (await fileHandle.getFile()).arrayBuffer())
+  const expected = new Uint8Array(await blob.arrayBuffer())
+  if (written.length !== expected.length || written.some((byte, i) => byte !== expected[i])) {
+    throw new ComputeError('verify-failed', `${relativePath} reads back differently right after writing it`)
+  }
+}
+
+async function sha256Hex(blob: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
 function triggerDownload(blob: Blob, suggestedName: string): void {
@@ -206,11 +218,15 @@ export class MockComputeBackend implements ComputeBackend {
 
     report(control, { phase: 'write', done: 0, total: 1 })
     let delivery: Delivery
+    let sha256: string | null = null
     const target = job.output.target
     if (target.kind === 'memory') {
       delivery = { kind: 'returned', blob }
     } else if (target.kind === 'directory-handle') {
-      await writeToDirectoryHandle(target.handle, job.output.relativePath, blob)
+      report(control, { phase: 'verify', done: 0, total: 1 })
+      await writeAndVerify(target.handle, job.output.relativePath, blob)
+      // Folder targets exist only in secure contexts, so crypto.subtle does too.
+      sha256 = await sha256Hex(blob)
       delivery = { kind: 'verified', relativePath: job.output.relativePath }
     } else if (target.kind === 'download') {
       const suggestedName = job.output.relativePath.split('/').pop() ?? 'stacked.jpg'
@@ -227,7 +243,7 @@ export class MockComputeBackend implements ComputeBackend {
       width: MOCK_WIDTH,
       height: MOCK_HEIGHT,
       byteLength: blob.size,
-      sha256: null,
+      sha256,
       delivery,
       timingsMs: {
         fetch: 0,
