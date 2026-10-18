@@ -1,17 +1,21 @@
 # Handoff – current state of work
 
-**Updated:** 2026-10-18 · branch `feature/stacking-tab`, in sync with `origin` · base: upstream
+**Updated:** 2026-10-19 · branch `feature/stacking-tab`, in sync with `origin` · base: upstream
 `develop` `d4da05e` (release 0.8.0), upstream unchanged (checked 2026-10-18)
 
 Project-level state (steps, decisions): `../os3-focus-stacking/HANDOFF.md`.
 
 ## Current goal
 
-**Step 3a – live stacking hookup:** done except the calibration pre-scan; two-stage deletion (spec §5.3) is built but
-not yet tried on the scanner. Compute is still the mock backend (placeholder images) until Step 4.
+**Step 3a – live stacking hookup:** done except a test of two-stage deletion (spec §5.3) on the scanner. Compute is
+still the mock backend (placeholder images) until Step 4.
 
 ## Last state
 
+- 2026-10-19: **calibration pre-scan deferred** (why: `../os3-focus-stacking/ROADMAP.md`, "Open decisions"). The tab
+  keeps `leading` calibration only; no code change. The `calibration-scan` policy stays in `compute/types.ts` as a
+  reserved value. If it comes back, the preferred form is a touch point in upstream's Scan page as its own PR/issue,
+  not part of the Stacking-tab PR.
 - `56a00d8` `feat(stacking)`: **two-stage deletion** – `deleteVerifiedOriginals()` in `store.ts` runs after every
   stacking pass and deletes a position's originals (`deleteScanPhotos` in `os3Scan.ts`) only if its result is verified
   with a hash matching the run file, the calibration record was written and read back (`writeJsonVerified`), and a
@@ -38,8 +42,8 @@ not yet tried on the scanner. Compute is still the mock backend (placeholder ima
 
 ## Open work (in order)
 
-1. Calibration pre-scan start (decision pending).
-2. Try deletion on the scanner: set `REAL_COMPUTE_AVAILABLE = true` locally (never commit it), throwaway scan only;
+1. Step 4 (Pyodide backend), see the project HANDOFF.
+2. **Needs the scanner:** try deletion: set `REAL_COMPUTE_AVAILABLE = true` locally (never commit it), throwaway scan only;
    check live and finished scans, the "on hold" notice with OS3's auto-stacking scheduled, and that `scan.photos`
    stays consistent when deleting while OS3 still captures.
 3. Not tested yet with real folders: local Source via the folder dialog in Brave, and the "click once more" path when
@@ -66,6 +70,5 @@ URL (`http://192.168.x.x:9000`) – not a secure context, so no folder dialog th
 
 | Question | Options | Status |
 |---|---|---|
-| How the calibration pre-scan is started | own form in the Stacking tab · touch point in the Scan page | decide in Step 3a |
 | Upstream PR target branch | `develop` (our base) · `main` | confirm with maintainers |
 | Keep `CLAUDE.md`/`HANDOFF.md` out of the PR | separate PR branch without them · remove them right before the PR | decide before the PR |
