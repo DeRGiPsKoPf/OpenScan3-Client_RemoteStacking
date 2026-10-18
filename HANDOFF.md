@@ -1,17 +1,26 @@
 # Handoff – current state of work
 
-**Updated:** 2026-10-15 (end of session) · branch `feature/stacking-tab`, in sync with `origin` · base: upstream
-`develop` `d4da05e` (release 0.8.0), upstream unchanged (checked 2026-10-15)
+**Updated:** 2026-10-18 · branch `feature/stacking-tab`, in sync with `origin` · base: upstream
+`develop` `d4da05e` (release 0.8.0), upstream unchanged (checked 2026-10-18)
 
 Project-level state (steps, decisions): `../os3-focus-stacking/HANDOFF.md`.
 
 ## Current goal
 
-**Step 3a – live stacking hookup:** done except two-stage deletion (spec §5.3) and the calibration pre-scan. Compute
-is still the mock backend (placeholder images) until Step 4.
+**Step 3a – live stacking hookup:** done except the calibration pre-scan; two-stage deletion (spec §5.3) is built but
+not yet tried on the scanner. Compute is still the mock backend (placeholder images) until Step 4.
 
 ## Last state
 
+- `56a00d8` `feat(stacking)`: **two-stage deletion** – `deleteVerifiedOriginals()` in `store.ts` runs after every
+  stacking pass and deletes a position's originals (`deleteScanPhotos` in `os3Scan.ts`) only if its result is verified
+  with a hash matching the run file, the calibration record was written and read back (`writeJsonVerified`), and a
+  fresh `fetchScan` shows no OS3 stacking task pending. Failures go to `deletionNotice`, the run continues. Run file
+  entries get `originalsDeletedAt`; resume reports such results as lost when their file is gone (`lostPositions`).
+  Mock's `verified` is now a real byte compare with SHA-256. Deletion stays locked (`REAL_COMPUTE_AVAILABLE`), and is
+  never offered for the demo data. Tested 2026-10-18 in the dev server with demo data and the origin private file
+  system as Target (hashes, verified calibration, resume with lost/changed/deleted entries); ESLint clean, build OK.
+  **Not tested:** a real delete against the scanner (not reachable from the laptop).
 - `aee6bfc` `feat(stacking)`: **local folder as Source** (`chooseSourceFolder`: folder dialog read-only, remembered in
   IndexedDB; plain `webkitdirectory` input as fallback), stack size inferred from the files; cards renamed "Source" /
   "Target"; per-scan run notes in localStorage (`storage.ts`, `os3-stacking.runNotes`) → one-click continue banner
@@ -29,9 +38,10 @@ is still the mock backend (placeholder images) until Step 4.
 
 ## Open work (in order)
 
-1. Two-stage deletion (§5.3): delete a position's originals only after its result is verified, the calibration record
-   is written, and no OS3 stacking task is pending; only via `willDeleteOriginals`.
-2. Calibration pre-scan start (decision pending).
+1. Calibration pre-scan start (decision pending).
+2. Try deletion on the scanner: set `REAL_COMPUTE_AVAILABLE = true` locally (never commit it), throwaway scan only;
+   check live and finished scans, the "on hold" notice with OS3's auto-stacking scheduled, and that `scan.photos`
+   stays consistent when deleting while OS3 still captures.
 3. Not tested yet with real folders: local Source via the folder dialog in Brave, and the "click once more" path when
    both Source and Target need permission after a reload.
 4. Before the upstream PR: remove or keep the dev-only demo data; keep `CLAUDE.md`/`HANDOFF.md` out of the PR.
@@ -48,6 +58,9 @@ URL (`http://192.168.x.x:9000`) – not a secure context, so no folder dialog th
 - Which folder counts as "the same" for continuing is decided by folder name only; the run file check (length +
   SHA-256) still protects against mixing results.
 - Two tabs on the same scan would both write run notes; not handled.
+- "Start over" after originals were deleted: their results stay in the folder but drop out of the new run file
+  (nothing left to re-stack them from). Same when the run file is from another backend. Not handled yet.
+- Non-live scans delete all originals in one sweep at the end of the pass, not per position.
 
 ## Decisions pending
 
