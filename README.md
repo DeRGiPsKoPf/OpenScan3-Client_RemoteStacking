@@ -42,7 +42,14 @@ in `app/eslint.config.mjs`).
 
 ## Try it
 
-Needs Node 22 and a Chromium-based browser (Chrome, Edge; Brave with `brave://flags/#file-system-access-api`).
+Step-by-step guides for Windows, written for people who have never set up a programming project:
+
+- **[TESTING.md](TESTING.md)** – run the app on your PC and stack sample photos (no scanner needed), or a scanner's
+  scans.
+- **[PI-INSTALL.md](PI-INSTALL.md)** – install the web interface with the Stacking tab on the scanner's Raspberry Pi,
+  from the Debian package CI builds on every push.
+
+For developers: needs Node 22 and a Chromium-based browser (Chrome, Edge; Brave with `brave://flags/#file-system-access-api`).
 
 ```bash
 cd app
@@ -52,7 +59,8 @@ npm run dev        # http://localhost:9000/stacking
 
 Under Settings, set the scanner's host (e.g. `openscan.local`). Use the `localhost` URL, not the network URL: the
 folder dialog only works in a secure context. Without a scanner, choose a local folder of OS3 photos
-(`scanXX_NNN_fsSS.jpg`) as Source.
+(`scanXX_NNN_fsSS.jpg`) as Source; `node testing/make-test-scan.mjs --example pcb <folder>` makes one from public
+sample photos.
 
 ## Roadmap
 
