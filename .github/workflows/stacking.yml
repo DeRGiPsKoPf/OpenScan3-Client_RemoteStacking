@@ -1,0 +1,39 @@
+# Fork-only: checks the Stacking tab. Not part of an upstream PR (see CLAUDE.md).
+name: Stacking tab
+
+on:
+  push:
+    branches: [feature/stacking-tab]
+  pull_request:
+    branches: [feature/stacking-tab]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      # postinstall fetches Pyodide, numpy and OpenCV into public/pyodide/ (SHA-256 checked)
+      - run: npm ci
+
+      # Only our paths: upstream has ESLint errors of its own that aren't ours to fix.
+      - name: ESLint (Stacking paths)
+        run: >-
+          npx eslint src/stacking src/pages/StackingPage.vue src/components/stacking
+          src/router/routes.ts src/layouts/MainLayout.vue scripts/fetch-pyodide.mjs
+
+      - name: Build
+        run: npm run build
