@@ -4,7 +4,7 @@ Quick reference for this repository. Current state of work: `HANDOFF.md`. The ov
 interface, Python reference, every decision and why) lives in the sibling repo **`../os3-focus-stacking`**:
 read its `CLAUDE.md`, `HANDOFF.md` and `ROADMAP.md` first.
 
-> **Before the upstream PR:** `CLAUDE.md`, `HANDOFF.md`, `README.md`, `TESTING.md`, `PI-INSTALL.md`, `testing/` and
+> **Before the upstream PR:** `CLAUDE.md`, `HANDOFF.md`, `README.md`, `TESTING.md`, `testing/` and
 > `.github/workflows/stacking.yml` belong to this fork, not to OpenScan3-Client. Open the PR from a branch without them
 > (`README.md` back to upstream's).
 
@@ -23,8 +23,8 @@ Aimed at an upstream PR; until then it lives in the public fork `DeRGiPsKoPf/Ope
 - API clients generated with `@hey-api/openapi-ts` from the `openapi_*.json` files in the root (`npm run api:gen`).
 - ESLint 9 + Prettier. **Node 22** (`engines`: `^22 || ^20`, not the current LTS 24), npm ≥ 10.
 - No test runner (`npm test` is a placeholder). CI (`.github/workflows/stacking.yml`): ESLint on our paths + build +
-  the Debian package for the Pi (`npm run deb:spa`, checked to contain the Pyodide engine, uploaded as an artifact;
-  `PI-INSTALL.md` points users to it – keep the artifact name in sync).
+  the Debian package for the Pi (`npm run deb:spa`, checked to contain the Pyodide engine, uploaded as an artifact
+  `openscan3-client-with-stacking-tab`; a user guide for installing it on the Pi is on hold, see `HANDOFF.md`).
 
 ## Architecture
 

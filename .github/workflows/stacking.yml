@@ -39,7 +39,7 @@ jobs:
         run: npm run build
 
       # The same Debian package upstream ships (openscan3-client, installed to
-      # /usr/share/openscan3-client), with the Stacking tab: see PI-INSTALL.md.
+      # /usr/share/openscan3-client), with the Stacking tab, for `sudo dpkg -i` on the Pi.
       - name: Debian package for the Pi
         run: |
           npm run deb:spa

@@ -65,10 +65,13 @@ Step 3a is done except trying two-stage deletion on the scanner.
   `.deb` build (contents under `/usr/share/openscan3-client/`), and a **dev-server smoke test on 0.9.0** in headless
   Chromium (nav entry, local Source "3 complete positions · 7 focus steps", a full run with "Simulate (dev)"; console
   errors only from the missing scanner). Not checked: the guides on Windows itself, the real Pyodide backend in the
-  browser (no network access to jsdelivr in the cloud session), and `PI-INSTALL.md` on a Pi (assumes the standard
+  browser (no network access to jsdelivr in the cloud session), and the Pi install path on a Pi (assumes the standard
   client is the APT package `openscan3-client` and nginx serves `/usr/share/openscan3-client`). The maintainer
   reports having run the tab on a Raspberry Pi 3 with OS3 earlier; how it was installed and whether the Pyodide backend
   was used there isn't recorded.
+  **`PI-INSTALL.md` is on hold:** removed again the same day at the maintainer's request, until the install path has
+  been tried on a Pi. It's in commit `532eac8`; restore with `git checkout 532eac8 -- PI-INSTALL.md` and link it from
+  `README.md` ("Try it") again. The CI `.deb` artifact keeps being built.
 
 ## Open work (in order)
 
@@ -84,7 +87,7 @@ preparation (#10), then Step 5 (WebGPU, #8).
 3. Not tested yet with real folders: local Source via the folder dialog, and the "click once more" path when both
    Source and Target need permission after a reload.
 4. Before an upstream PR (#10): a branch without the fork-only files (`CLAUDE.md`, `HANDOFF.md`, `README.md`,
-   `TESTING.md`, `PI-INSTALL.md`, `testing/`, `.github/workflows/stacking.yml`); decide whether to keep the dev-only demo data.
+   `TESTING.md`, `testing/`, `.github/workflows/stacking.yml`); decide whether to keep the dev-only demo data.
 
 ## How to run against a scanner
 

@@ -46,8 +46,6 @@ Step-by-step guides for Windows, written for people who have never set up a prog
 
 - **[TESTING.md](TESTING.md)** – run the app on your PC and stack sample photos (no scanner needed), or a scanner's
   scans.
-- **[PI-INSTALL.md](PI-INSTALL.md)** – install the web interface with the Stacking tab on the scanner's Raspberry Pi,
-  from the Debian package CI builds on every push.
 
 For developers: needs Node 22 and a Chromium-based browser (Chrome, Edge; Brave with `brave://flags/#file-system-access-api`).
 
