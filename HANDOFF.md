@@ -18,8 +18,11 @@ Step 3a is done except trying two-stage deletion on the scanner.
   OK, ESLint clean on our files, no `tsc`/`vue-tsc` errors in our files. Upstream 0.9.0 brings 3 ESLint errors of its
   own (`src/services/updateChangeNotes.ts`, `src/utils/versionDisplay.ts`), so a plain `npm run lint` fails – not ours,
   don't fix them here. Not yet run in a browser on 0.9.0.
-  Published as a public fork (was a private backup repo) with a fork-only `README.md` and a CI workflow
-  (`.github/workflows/stacking.yml`).
+  Published as a public fork (was a private backup repo) with a fork-only `README.md` (what the tab does, how to try
+  it, the step table from os3-focus-stacking with links to its issues #1–#10, thanks to the OpenScan team, licence:
+  upstream has no licence file, our additions are GPL-3.0) and a CI workflow (`.github/workflows/stacking.yml`:
+  ESLint on our paths + `npm run build`). **CI green** on `9822a7e` and `1e782ff`; it is also the first proof since
+  the rebase that `npm ci` still fetches Pyodide, numpy and OpenCV (SHA-256 checked).
 - `feat(stacking)`: **Pyodide backend** – `compute/pyodide/`: `backend.ts` (page side; copies jobs into plain
   objects, abort = terminate the worker), `worker.ts` (browser `createImageBitmap` decode → `bridge.py` → os3stack →
   RGBA → `OffscreenCanvas.convertToBlob` encode), `protocol.ts`, `bridge.py`, `os3stack/` (synced copy). Delivery
@@ -54,17 +57,18 @@ Step 3a is done except trying two-stage deletion on the scanner.
 
 ## Open work (in order)
 
-Next without a scanner (details in the project HANDOFF): a browser run on the rebased 0.9.0 base, memory/speed test
-with synthetic 16 MP × 12 brackets, the `.mjs` MIME fallback, PR preparation, then Step 5 (WebGPU).
+Next without a scanner (details in the project HANDOFF; issues in os3-focus-stacking): a browser run on the rebased
+0.9.0 base (#1), memory/speed test with synthetic 16 MP × 12 brackets (#3), the `.mjs` MIME fallback (#2), PR
+preparation (#10), then Step 5 (WebGPU, #8).
 
-1. **Needs a scanner:** Pyodide served by the Pi – MIME types of `.mjs`/`.wasm` from its nginx, a live run, memory at
+1. **Needs a scanner** (#2, #3): Pyodide served by the Pi – MIME types of `.mjs`/`.wasm` from its nginx, a live run, memory at
    16 MP × 12 steps.
-2. **Needs a scanner:** try deletion: set `DELETION_ENABLED = true` locally (commit only once tested), throwaway scan
+2. **Needs a scanner** (#5): try deletion: set `DELETION_ENABLED = true` locally (commit only once tested), throwaway scan
    only; check live and finished scans, the "on hold" notice with OS3's auto-stacking scheduled, and that `scan.photos`
    stays consistent when deleting while OS3 still captures.
 3. Not tested yet with real folders: local Source via the folder dialog, and the "click once more" path when both
    Source and Target need permission after a reload.
-4. Before an upstream PR: a branch without the fork-only files (`CLAUDE.md`, `HANDOFF.md`, `README.md`,
+4. Before an upstream PR (#10): a branch without the fork-only files (`CLAUDE.md`, `HANDOFF.md`, `README.md`,
    `.github/workflows/stacking.yml`); decide whether to keep the dev-only demo data.
 
 ## How to run against a scanner
@@ -74,6 +78,10 @@ with synthetic 16 MP × 12 brackets, the `.mjs` MIME fallback, PR preparation, t
 context, so no folder dialog there. Brave needs `brave://flags/#file-system-access-api` enabled.
 
 ## Known problems
+
+- Clones from before 2026-12-13 have the pre-rebase branch: clone the fork again, or point `origin` at it and reset
+  `feature/stacking-tab` to `origin/feature/stacking-tab`.
+- The step table in `README.md` repeats the one in os3-focus-stacking's README; update both when a step changes.
 
 - Which folder counts as "the same" for continuing is decided by folder name only; the run file check (length +
   SHA-256) still protects against mixing results.
@@ -89,3 +97,4 @@ context, so no folder dialog there. Brave needs `brave://flags/#file-system-acce
 |---|---|---|
 | Upstream PR target branch | `develop` (our base) · `main` | confirm with the OpenScan maintainers |
 | Fork-only files in an upstream PR | separate PR branch without them · remove them right before the PR | decide before the PR |
+| Licence of our contribution | upstream has no licence file; our additions are GPL-3.0 | clarify with the OpenScan maintainers before the PR |
