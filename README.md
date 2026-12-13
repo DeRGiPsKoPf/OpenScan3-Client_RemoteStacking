@@ -54,6 +54,21 @@ Under Settings, set the scanner's host (e.g. `openscan.local`). Use the `localho
 folder dialog only works in a secure context. Without a scanner, choose a local folder of OS3 photos
 (`scanXX_NNN_fsSS.jpg`) as Source.
 
+## Roadmap
+
+The full plan with the reasoning behind every step is
+[ROADMAP.md in os3-focus-stacking](https://github.com/DeRGiPsKoPf/os3-focus-stacking/blob/main/ROADMAP.md).
+
+| Step | State | Open issues |
+|---|---|---|
+| 0–2: compute interface, Python reference, tiling + compare tool | done | |
+| 3, 3a: Stacking tab, live stacking during a scan, resume, local folder as source, two-stage deletion (locked) | done; deletion not tried on a scanner | [#5](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/5), [#6](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/6) |
+| 4: real stacking in the browser (Pyodide) | built, tested on real photos (1–3 MP) from a local folder; not yet on a Pi | [#1](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/1)–[#4](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/4) |
+| 4a: HTTPS on the Pi (needed for folder saving from the Pi-served page) | planned | [#7](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/7) |
+| 5: WebGPU | planned | [#8](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/8) |
+| 6, 6a: local helper | planned | [#9](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/9) |
+| Upstream PR to OpenScan3-Client | not started | [#10](https://github.com/DeRGiPsKoPf/os3-focus-stacking/issues/10) |
+
 ## Status
 
 Built and tested against the Python reference on real photos (1–3 MP) from a local folder, and the live loop against a
