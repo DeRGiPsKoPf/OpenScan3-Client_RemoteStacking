@@ -42,6 +42,11 @@ in `app/eslint.config.mjs`).
 
 ## Try it
 
+> ### ⚠️ Use entirely at your own risk
+> **This is unfinished, experimental software. I give no guarantee or warranty of any kind and accept no liability for
+> any damage or loss – including loss of photos, scans or other data, and problems with your scanner, PC or browser.
+> Keep backups of everything you care about before trying it.**
+
 Step-by-step guides for Windows, written for people who have never set up a programming project:
 
 - **[TESTING.md](TESTING.md)** – run the app on your PC and stack sample photos (no scanner needed), or a scanner's
