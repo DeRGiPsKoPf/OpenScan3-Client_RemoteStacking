@@ -37,3 +37,22 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # The same Debian package upstream ships (openscan3-client, installed to
+      # /usr/share/openscan3-client), with the Stacking tab: see PI-INSTALL.md.
+      - name: Debian package for the Pi
+        run: |
+          npm run deb:spa
+          deb=$(ls dist/*.deb)
+          # Never offer a package without the stacking engine.
+          contents=$(dpkg-deb -c "$deb")
+          for f in pyodide.mjs pyodide.asm.wasm numpy opencv_python; do
+            grep -q "pyodide/v[0-9.]*/$f" <<< "$contents" || { echo "missing in $deb: $f"; exit 1; }
+          done
+          echo "DEB=$deb" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openscan3-client-with-stacking-tab
+          path: app/${{ env.DEB }}
+          if-no-files-found: error

@@ -55,6 +55,21 @@ Step 3a is done except trying two-stage deletion on the scanner.
   private file system standing in for Source/Target folders; folder Target, resume and abort/continue tested by hand
   in Brave.
 
+- 2026-12-13: **guides for Windows beginners** – `TESTING.md` (Node 22, ZIP download, `npm install`/`npm run dev`,
+  sample photos, local Source → folder Target, resume/abort, scanner settings, optional Python comparison,
+  troubleshooting) with `testing/make-test-scan.mjs` (downloads the public sample brackets or takes any folder and
+  names copies `scan01_NNN_fsSS.jpg`, optionally as several positions), and `PI-INSTALL.md` (CI artifact → `scp` →
+  `sudo dpkg -i` on the Pi, MIME check with `curl -I`, undo with `apt install --reinstall openscan3-client` or the
+  backup). CI now also builds the `.deb` (artifact `openscan3-client-with-stacking-tab`) and fails if it lacks the
+  Pyodide engine. Checked here: the script (both samples + a local folder; `os3stack stack` on the result), the
+  `.deb` build (contents under `/usr/share/openscan3-client/`), and a **dev-server smoke test on 0.9.0** in headless
+  Chromium (nav entry, local Source "3 complete positions · 7 focus steps", a full run with "Simulate (dev)"; console
+  errors only from the missing scanner). Not checked: the guides on Windows itself, the real Pyodide backend in the
+  browser (no network access to jsdelivr in the cloud session), and `PI-INSTALL.md` on a Pi (assumes the standard
+  client is the APT package `openscan3-client` and nginx serves `/usr/share/openscan3-client`). The maintainer
+  reports having run the tab on a Raspberry Pi 3 with OS3 earlier; how it was installed and whether the Pyodide backend
+  was used there isn't recorded.
+
 ## Open work (in order)
 
 Next without a scanner (details in the project HANDOFF; issues in os3-focus-stacking): a browser run on the rebased
@@ -69,7 +84,7 @@ preparation (#10), then Step 5 (WebGPU, #8).
 3. Not tested yet with real folders: local Source via the folder dialog, and the "click once more" path when both
    Source and Target need permission after a reload.
 4. Before an upstream PR (#10): a branch without the fork-only files (`CLAUDE.md`, `HANDOFF.md`, `README.md`,
-   `.github/workflows/stacking.yml`); decide whether to keep the dev-only demo data.
+   `TESTING.md`, `PI-INSTALL.md`, `testing/`, `.github/workflows/stacking.yml`); decide whether to keep the dev-only demo data.
 
 ## How to run against a scanner
 
