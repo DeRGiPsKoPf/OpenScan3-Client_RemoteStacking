@@ -4,23 +4,24 @@ Quick reference for this repository. Current state of work: `HANDOFF.md`. The ov
 interface, Python reference, every decision and why) lives in the sibling repo **`../os3-focus-stacking`**:
 read its `CLAUDE.md`, `HANDOFF.md` and `ROADMAP.md` first.
 
-> **Before the upstream PR:** `CLAUDE.md` and `HANDOFF.md` belong to our workflow, not to OpenScan3-Client.
-> Open the PR from a branch without these two files.
+> **Before the upstream PR:** `CLAUDE.md`, `HANDOFF.md`, `README.md` and `.github/workflows/stacking.yml` belong to
+> this fork, not to OpenScan3-Client. Open the PR from a branch without them (`README.md` back to upstream's).
 
 ## Project overview
 
 A clone of the upstream web UI `OpenScan-org/OpenScan3-Client` (Vue SPA for the OpenScan3 scanner) with one addition on
 branch `feature/stacking-tab`: a "Stacking" tab that stacks focus brackets in the browser, live during the scan.
-Aimed at an upstream PR; until then this private repo `DeRGiPsKoPf/os3-stacking-client` is the backup.
+Aimed at an upstream PR; until then it lives in the public fork `DeRGiPsKoPf/OpenScan3-Client_RemoteStacking`
+(default branch `feature/stacking-tab`). Development is not actively ongoing; anyone may continue.
 
 ## Tech stack
 
-- Vue 3 + Quasar 2 (`@quasar/app-vite`), Pinia, vue-router, TypeScript, axios (upstream's stack, version 0.8.0).
+- Vue 3 + Quasar 2 (`@quasar/app-vite`), Pinia, vue-router, TypeScript, axios (upstream's stack, version 0.9.0).
 - **Pyodide 314.0.7** (exact pin) with numpy and OpenCV 4.11, bundled into `public/pyodide/v<version>/` by
   `scripts/fetch-pyodide.mjs` on `npm install` (~26 MB, not in git).
 - API clients generated with `@hey-api/openapi-ts` from the `openapi_*.json` files in the root (`npm run api:gen`).
 - ESLint 9 + Prettier. **Node 22** (`engines`: `^22 || ^20`, not the current LTS 24), npm ≥ 10.
-- No test runner (`npm test` is a placeholder).
+- No test runner (`npm test` is a placeholder). CI (`.github/workflows/stacking.yml`): ESLint on our paths + build.
 
 ## Architecture
 
@@ -66,13 +67,14 @@ app/package.json, .gitignore, app/eslint.config.mjs   pyodide dependency + posti
 cd app
 npm install
 npm run dev        # dev server on localhost (a secure context: folder dialog works)
-npm run build      # production build; runs ESLint as a gate
+npm run build      # production build (does NOT run ESLint: it passes with lint errors)
 npm run lint
 git fetch upstream && git rebase upstream/develop  # follow upstream
-git push origin feature/stacking-tab               # private repo (after a rebase: --force-with-lease)
+git push origin feature/stacking-tab               # the fork (after a rebase: --force-with-lease)
 ```
 
-Remotes: `origin` = `https://github.com/DeRGiPsKoPf/os3-stacking-client.git` (private, what a plain clone gives),
+Remotes: `origin` = `https://github.com/DeRGiPsKoPf/OpenScan3-Client_RemoteStacking.git` (public fork, what a plain
+clone gives; clone it into a folder named `os3-stacking-client` next to `os3-focus-stacking`),
 `upstream` = `https://github.com/OpenScan-org/OpenScan3-Client.git` (never push). On a fresh clone add it once:
 
 ```bash
@@ -85,7 +87,7 @@ git remote set-url --push upstream no-push-to-upstream
 | Decision | Why | Rejected |
 |---|---|---|
 | Separate repo next to `os3-focus-stacking` | the client is its own git history (upstream clone) | nested `client/` folder inside os3-focus-stacking (until 2026-10-14) |
-| Private backup repo, public fork only for the PR | keep work-in-progress private | public fork from the start |
+| Public fork, default branch `feature/stacking-tab` | others can try and continue it (was a private backup repo until 2026-12-13) | private repo until the PR |
 | Mock compute backend first | build/test UI, progress and storage paths before real compute exists | waiting for Step 4/5 |
 | Worker decodes/encodes JPEG with the browser, Python only computes | Chromium = libjpeg-turbo pixel for pixel; Pyodide's OpenCV isn't | `cv2.imread` in Pyodide |
 | Python pulls each photo when it needs it (`os3bridge.pixels`, sync) | only one batch decoded at a time | handing Python a whole batch |
@@ -93,7 +95,8 @@ git remote set-url --push upstream no-push-to-upstream
 | Pyodide bundled, served by the Pi | works offline | CDN |
 
 - Upstream already has `tsc` errors of its own and doesn't type-check `.vue` files in its build – check only that
-  none come from our files.
+  none come from our files. Since 0.9.0 it also has 3 ESLint errors of its own (`updateChangeNotes.ts`,
+  `versionDisplay.ts`), so `npm run lint` fails; lint our paths instead (as CI does) and leave upstream's alone.
 - The folder dialog (`showDirectoryPicker`) needs a secure context (HTTPS or localhost) and Chromium; it can't be
   driven by automation – test by hand.
 - Outside developer mode the client builds its API URL without the port (`app/src/stores/apiConfig.ts`) – relevant
@@ -111,4 +114,6 @@ git remote set-url --push upstream no-push-to-upstream
   never edit it here; change the reference and run its `tools/sync_client_python.py`.
 - **Pyodide version** (`package.json`) only together with the reference's OpenCV pin in `../os3-focus-stacking`.
 - **`app/src/stacking/compute/types.ts`** must stay in sync with `../os3-focus-stacking/docs/spec/compute-interface.md`.
-- **Never push to `upstream`** (its push URL is disabled on purpose). The repo stays private until the PR.
+- **Never push to `upstream`** (its push URL is disabled on purpose).
+- **Licence:** upstream OpenScan3-Client has no licence file; only our additions are GPL-3.0 (see `README.md`). Don't
+  add a top-level `LICENSE` that would seem to relicense upstream's code.
